@@ -1,0 +1,1091 @@
+import { jsPDF } from 'jspdf';
+import autoTable, { CellHookData } from 'jspdf-autotable';
+import {
+  Employee,
+  FilterState,
+  HolidayItem,
+  LeaveQuotaMap,
+  LeaveSettings,
+  MonthSchedule,
+  ScheduleStore,
+  ShiftCodeConfig,
+  ShiftColorTone,
+} from './types';
+import {
+  formatIsoDate,
+  getDaysInMonth,
+  getShortFacilityName,
+  INDONESIAN_MONTHS,
+} from './schedule-defaults';
+import {
+  computeEmployeeLeaveSummaries,
+  computeFacilityLeaveStrength,
+  DEFAULT_LEAVE_SETTINGS,
+} from './leave-utils';
+import { computeWorkReport } from './report-utils';
+
+export type PdfReportType =
+  | 'schedule'
+  | 'recap'
+  | 'leave-recap'
+  | 'monthly-report'
+  | 'annual-report';
+export type PdfPaperSize = 'a4' | 'f4';
+
+export interface PdfExportOptions {
+  reportType: PdfReportType;
+  paperSize: PdfPaperSize;
+  includeLegend: boolean;
+  includeSignature: boolean;
+  cityAndDate: string;
+  leftSignerRole: string;
+  leftSignerName: string;
+  leftSignerNip: string;
+  rightSignerRole: string;
+  rightSignerName: string;
+  rightSignerNip: string;
+}
+
+const DAY_2CHAR = ['Mg', 'Sn', 'Sl', 'Rb', 'Km', 'Jm', 'Sb'] as const;
+
+const PDF_TONE_RGB: Record<
+  ShiftColorTone,
+  { fill: [number, number, number]; text: [number, number, number] }
+> = {
+  red: { fill: [220, 38, 38], text: [255, 255, 255] },
+  teal: { fill: [13, 148, 136], text: [255, 255, 255] },
+  cyan: { fill: [8, 145, 178], text: [255, 255, 255] },
+  sky: { fill: [2, 132, 199], text: [255, 255, 255] },
+  blue: { fill: [37, 99, 235], text: [255, 255, 255] },
+  indigo: { fill: [67, 56, 202], text: [255, 255, 255] },
+  violet: { fill: [126, 34, 206], text: [255, 255, 255] },
+  amber: { fill: [251, 191, 36], text: [15, 23, 42] },
+  orange: { fill: [234, 88, 12], text: [255, 255, 255] },
+  rose: { fill: [219, 39, 119], text: [255, 255, 255] },
+  emerald: { fill: [5, 150, 105], text: [255, 255, 255] },
+  green: { fill: [22, 101, 52], text: [255, 255, 255] },
+  lime: { fill: [77, 124, 15], text: [255, 255, 255] },
+  slate: { fill: [51, 65, 85], text: [255, 255, 255] },
+};
+
+function createPdfDoc(paperSize: PdfPaperSize): jsPDF {
+  if (paperSize === 'f4') {
+    // Indonesian Folio / F4 landscape: 330mm x 215mm
+    return new jsPDF({
+      orientation: 'landscape',
+      unit: 'mm',
+      format: [330, 215],
+    });
+  }
+  return new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+}
+
+function drawInstitutionalHeader(
+  doc: jsPDF,
+  title: string,
+  subtitle: string,
+  filterSummary: string
+): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 10;
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text(
+    'PEMERINTAH PROVINSI DAERAH KHUSUS IBUKOTA JAKARTA',
+    pageWidth / 2,
+    11,
+    { align: 'center' }
+  );
+
+  doc.setFontSize(11);
+  doc.text(
+    'DINAS KESEHATAN — PUSKESMAS KEPULAUAN SERIBU SELATAN',
+    pageWidth / 2,
+    15.8,
+    { align: 'center' }
+  );
+
+  // Double hairline institutional border
+  doc.setDrawColor(15, 118, 110);
+  doc.setLineWidth(0.6);
+  doc.line(marginX, 18.2, pageWidth - marginX, 18.2);
+  doc.setLineWidth(0.2);
+  doc.line(marginX, 19.1, pageWidth - marginX, 19.1);
+
+  // Report Title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(title, pageWidth / 2, 24.2, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(subtitle, pageWidth / 2, 28.4, { align: 'center' });
+
+  doc.setFontSize(7.5);
+  doc.text(filterSummary, marginX, 33);
+
+  return 35.5;
+}
+
+function drawLegendAndSignature(
+  doc: jsPDF,
+  startY: number,
+  shiftCodes: ShiftCodeConfig[],
+  monthHolidays: HolidayItem[],
+  options: PdfExportOptions
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 10;
+  let y = startY + 4;
+
+  // Legend & Month Holidays block
+  if (options.includeLegend) {
+    if (y > pageHeight - 28) {
+      doc.addPage();
+      y = 14;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Keterangan Kode Jam Kerja:', marginX, y);
+    y += 3.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+
+    const legendParts = shiftCodes.map(
+      (sc) =>
+        `${sc.code}: ${sc.label}${sc.hours > 0 ? ` (${sc.startTime}–${sc.endTime}, ${sc.hours}j)` : ''}`
+    );
+    const wrappedLegend = doc.splitTextToSize(
+      legendParts.join('   |   '),
+      pageWidth - marginX * 2
+    );
+    doc.text(wrappedLegend, marginX, y);
+    y += wrappedLegend.length * 3.2 + 1.5;
+
+    if (monthHolidays.length > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(159, 18, 57);
+      const holText =
+        'Hari Libur Nasional Bulan Ini: ' +
+        monthHolidays.map((h) => `${h.date.slice(8, 10)} (${h.name})`).join('  ·  ');
+      const wrappedHol = doc.splitTextToSize(holText, pageWidth - marginX * 2);
+      doc.text(wrappedHol, marginX, y);
+      y += wrappedHol.length * 3.2 + 2;
+    }
+  }
+
+  // Official Signature Block
+  if (options.includeSignature) {
+    const neededHeight = 32;
+    if (y + neededHeight > pageHeight - 10) {
+      doc.addPage();
+      y = 18;
+    } else {
+      y += 4;
+    }
+
+    const leftCenterX = marginX + 52;
+    const rightCenterX = pageWidth - marginX - 52;
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+
+    // Date line on right
+    doc.text(options.cityAndDate, rightCenterX, y, { align: 'center' });
+    y += 4.2;
+
+    doc.text('Mengetahui,', leftCenterX, y, { align: 'center' });
+    doc.text('Dibuat Oleh,', rightCenterX, y, { align: 'center' });
+    y += 4;
+
+    doc.setFont('helvetica', 'bold');
+    doc.text(options.leftSignerRole, leftCenterX, y, { align: 'center' });
+    doc.text(options.rightSignerRole, rightCenterX, y, { align: 'center' });
+
+    // Space for wet signature
+    y += 16;
+
+    doc.setFont('helvetica', 'bold');
+    doc.text(options.leftSignerName || '........................................', leftCenterX, y, {
+      align: 'center',
+    });
+    doc.text(options.rightSignerName || '........................................', rightCenterX, y, {
+      align: 'center',
+    });
+
+    y += 3.8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    if (options.leftSignerNip) {
+      doc.text(`NIP. ${options.leftSignerNip}`, leftCenterX, y, { align: 'center' });
+    }
+    if (options.rightSignerNip) {
+      doc.text(`NIP. ${options.rightSignerNip}`, rightCenterX, y, { align: 'center' });
+    }
+  }
+}
+
+function addPageFooters(doc: jsPDF): void {
+  const totalPages = doc.getNumberOfPages();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      'Dicetak dari SIJAGA (Sistem Informasi Jam Kerja dan Cuti Pegawai) — PKM Kepulauan Seribu Selatan',
+      10,
+      pageHeight - 5.5
+    );
+    doc.text(
+      `Halaman ${i} dari ${totalPages}`,
+      pageWidth - 10,
+      pageHeight - 5.5,
+      { align: 'right' }
+    );
+  }
+}
+
+function buildFilterSummary(filters: FilterState, employeeCount: number): string {
+  const parts: string[] = [
+    `Tempat Tugas: ${filters.tempatTugas || 'Semua Lokasi'}`,
+    `Kelompok Jadwal: ${filters.jadwalJamKerja || 'Semua'}`,
+    `Status: ${filters.statusKepegawaian || 'Semua'}`,
+  ];
+  if (filters.jabatan) parts.push(`Jabatan: ${filters.jabatan}`);
+  if (filters.shiftCodeFilter) {
+    parts.push(
+      `Filter Kode: ${filters.shiftCodeFilter === '__EMPTY__' ? 'Belum Terisi' : filters.shiftCodeFilter}`
+    );
+  }
+  parts.push(`Total: ${employeeCount} Pegawai`);
+  return parts.join('   |   ');
+}
+
+function compactPdfCode(code: string): string {
+  // Keep readable in tight 31-column landscape layout
+  if (code === 'Normal J') return 'Nrm J';
+  if (code === 'Normal') return 'Nrm';
+  if (code === 'Rajal N') return 'Rj N';
+  if (code === 'Rajal J') return 'Rj J';
+  if (code === 'Rajal S') return 'Rj S';
+  return code;
+}
+
+export interface LeavePdfExtraData {
+  schedules: ScheduleStore;
+  leaveQuotas: LeaveQuotaMap;
+  leaveSettings: LeaveSettings;
+}
+
+export function generateSchedulePdf(
+  employees: Employee[],
+  monthSchedule: MonthSchedule,
+  shiftCodes: ShiftCodeConfig[],
+  holidays: HolidayItem[],
+  filters: FilterState,
+  options: PdfExportOptions,
+  leaveExtra?: LeavePdfExtraData
+): string {
+  const doc = createPdfDoc(options.paperSize);
+  const { year, month } = filters;
+  const monthName = INDONESIAN_MONTHS[month - 1];
+  const daysInMonth = getDaysInMonth(year, month);
+  const shiftMap = new Map(shiftCodes.map((s) => [s.code, s]));
+
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const monthHolidays = holidays.filter((h) => h.date.startsWith(monthPrefix));
+  const holidayDates = new Set(holidays.map((h) => h.date));
+
+  if (
+    options.reportType === 'monthly-report' ||
+    options.reportType === 'annual-report'
+  ) {
+    const isAnnual = options.reportType === 'annual-report';
+    const report = computeWorkReport({
+      mode: isAnnual ? 'annual' : 'monthly',
+      year,
+      month,
+      employees,
+      schedules: leaveExtra?.schedules || { [`${year}-${String(month).padStart(2, '0')}`]: monthSchedule },
+      holidays,
+      shiftCodes,
+      leaveQuotas: leaveExtra?.leaveQuotas || {},
+      leaveSettings: leaveExtra?.leaveSettings || DEFAULT_LEAVE_SETTINGS,
+    });
+
+    const startY = drawInstitutionalHeader(
+      doc,
+      isAnnual
+        ? `LAPORAN TAHUNAN JAM KERJA & CUTI PEGAWAI TAHUN ${year}`
+        : `LAPORAN BULANAN JAM KERJA & CUTI PEGAWAI`,
+      isAnnual
+        ? `Periode: Januari – Desember ${year}`
+        : `Periode: ${monthName} ${year}`,
+      buildFilterSummary(filters, employees.length)
+    );
+
+    // Table 1: Summary by Tempat Kerja & Status Kepegawaian
+    const facHead = [
+      'No',
+      'Tempat Kerja',
+      'Pegawai',
+      'Hari Kerja',
+      'Total Jam',
+      'OFF',
+      'Cuti (CT)',
+      'Izin',
+      'Rata-rata Jam',
+    ];
+    const facBody = report.facilitySummaries.map((g, idx) => [
+      String(idx + 1),
+      g.key,
+      String(g.employeeCount),
+      g.workDays.toLocaleString('id-ID'),
+      g.totalHours.toLocaleString('id-ID'),
+      g.offDays.toLocaleString('id-ID'),
+      String(g.leaveDays),
+      String(g.izinDays),
+      String(g.avgHoursPerEmployee),
+    ]);
+
+    autoTable(doc, {
+      startY,
+      head: [facHead],
+      body: facBody,
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.2,
+        cellPadding: 1.8,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { halign: 'left' },
+        2: { halign: 'right', cellWidth: 18 },
+        3: { halign: 'right', cellWidth: 22 },
+        4: { halign: 'right', cellWidth: 24 },
+        5: { halign: 'right', cellWidth: 18 },
+        6: { halign: 'right', cellWidth: 20 },
+        7: { halign: 'right', cellWidth: 16 },
+        8: { halign: 'right', cellWidth: 26 },
+      },
+    });
+
+    const afterFacY =
+      ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 20) + 5;
+
+    // Table 2: Summary by Status Kepegawaian
+    const stHead = [
+      'Status Kepegawaian',
+      'Pegawai',
+      'Hari Kerja',
+      'Total Jam',
+      'OFF',
+      'Cuti (CT)',
+      'Izin',
+      'Rata-rata Jam',
+    ];
+    const stBody = report.statusSummaries.map((g) => [
+      g.label,
+      String(g.employeeCount),
+      g.workDays.toLocaleString('id-ID'),
+      g.totalHours.toLocaleString('id-ID'),
+      g.offDays.toLocaleString('id-ID'),
+      String(g.leaveDays),
+      String(g.izinDays),
+      String(g.avgHoursPerEmployee),
+    ]);
+
+    autoTable(doc, {
+      startY: afterFacY,
+      head: [stHead],
+      body: stBody,
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.2,
+        cellPadding: 1.8,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+      },
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { halign: 'left', fontStyle: 'bold' },
+        1: { halign: 'right', cellWidth: 20 },
+        2: { halign: 'right', cellWidth: 24 },
+        3: { halign: 'right', cellWidth: 26 },
+        4: { halign: 'right', cellWidth: 20 },
+        5: { halign: 'right', cellWidth: 22 },
+        6: { halign: 'right', cellWidth: 18 },
+        7: { halign: 'right', cellWidth: 26 },
+      },
+    });
+
+    const afterStatusY =
+      ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || afterFacY + 20) + 6;
+
+    // Table 3: Detailed Employee Table
+    const empHead = isAnnual
+      ? [
+          'No',
+          'Nama Pegawai',
+          'NIP',
+          'Tempat Kerja',
+          'Status',
+          'Kelompok',
+          'Hari Kerja',
+          'Total Jam',
+          'Shift',
+          'Rajal',
+          'Normal',
+          'OFF',
+          'CT',
+          'Izin',
+          'Sisa Cuti',
+        ]
+      : [
+          'No',
+          'Nama Pegawai',
+          'NIP',
+          'Tempat Kerja',
+          'Status',
+          'Kelompok',
+          'Hari Kerja',
+          'Total Jam',
+          'Shift',
+          'Rajal',
+          'Normal',
+          'OFF',
+          'CT',
+          'Izin',
+        ];
+
+    const empBody = report.employeeRows.map((row, idx) => {
+      const base = [
+        String(idx + 1),
+        row.employee.nama,
+        row.employee.nip || '-',
+        getShortFacilityName(row.employee.tempatTugas),
+        row.employee.statusKepegawaian,
+        row.employee.jadwalJamKerja,
+        String(row.workDays),
+        row.totalHours.toLocaleString('id-ID'),
+        String(row.shiftDays),
+        String(row.rajalDays),
+        String(row.normalDays),
+        String(row.offDays),
+        String(row.leaveDays),
+        String(row.izinDays),
+      ];
+      if (isAnnual) {
+        base.push(`${row.remainingLeave}/${row.quota}`);
+      }
+      return base;
+    });
+
+    const empFoot = isAnnual
+      ? [
+          '',
+          'TOTAL KESELURUHAN',
+          '',
+          `${report.totals.employeeCount} Pegawai`,
+          '',
+          '',
+          report.totals.workDays.toLocaleString('id-ID'),
+          report.totals.totalHours.toLocaleString('id-ID'),
+          String(report.totals.shiftDays),
+          String(report.totals.rajalDays),
+          String(report.totals.normalDays),
+          String(report.totals.offDays),
+          String(report.totals.leaveDays),
+          String(report.totals.izinDays),
+          '',
+        ]
+      : [
+          '',
+          'TOTAL KESELURUHAN',
+          '',
+          `${report.totals.employeeCount} Pegawai`,
+          '',
+          '',
+          report.totals.workDays.toLocaleString('id-ID'),
+          report.totals.totalHours.toLocaleString('id-ID'),
+          String(report.totals.shiftDays),
+          String(report.totals.rajalDays),
+          String(report.totals.normalDays),
+          String(report.totals.offDays),
+          String(report.totals.leaveDays),
+          String(report.totals.izinDays),
+        ];
+
+    autoTable(doc, {
+      startY: afterStatusY,
+      head: [empHead],
+      body: empBody,
+      foot: [empFoot],
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      showFoot: 'lastPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 6.5,
+        cellPadding: 1.4,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.14,
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        halign: 'right',
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { halign: 'left' },
+        2: { halign: 'left', cellWidth: 30 },
+        3: { halign: 'left', cellWidth: 34 },
+        4: { halign: 'center', cellWidth: 17 },
+        5: { halign: 'center', cellWidth: 18 },
+        6: { halign: 'right', cellWidth: 14 },
+        7: { halign: 'right', cellWidth: 16, fontStyle: 'bold' },
+        8: { halign: 'right', cellWidth: 11 },
+        9: { halign: 'right', cellWidth: 11 },
+        10: { halign: 'right', cellWidth: 12 },
+        11: { halign: 'right', cellWidth: 11 },
+        12: { halign: 'right', cellWidth: 11 },
+        13: { halign: 'right', cellWidth: 11 },
+      },
+    });
+
+    const finalReportY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || afterStatusY + 20;
+
+    drawLegendAndSignature(
+      doc,
+      finalReportY,
+      shiftCodes,
+      isAnnual ? holidays.filter((h) => h.date.startsWith(`${year}-`)) : monthHolidays,
+      { ...options, includeLegend: false }
+    );
+    addPageFooters(doc);
+
+    const filename = isAnnual
+      ? `LAPORAN_TAHUNAN_JAM_KERJA_CUTI_${year}.pdf`
+      : `LAPORAN_BULANAN_JAM_KERJA_CUTI_${monthName.toUpperCase()}_${year}.pdf`;
+    doc.save(filename);
+    return filename;
+  }
+
+  const filterSummary = buildFilterSummary(filters, employees.length);
+
+  if (options.reportType === 'leave-recap') {
+    const schedules = leaveExtra?.schedules || {};
+    const leaveQuotas = leaveExtra?.leaveQuotas || {};
+    const leaveSettings = leaveExtra?.leaveSettings || DEFAULT_LEAVE_SETTINGS;
+    const shortMonth = monthName.slice(0, 3);
+
+    const summaries = computeEmployeeLeaveSummaries(
+      employees,
+      schedules,
+      monthSchedule,
+      year,
+      month,
+      leaveQuotas,
+      leaveSettings
+    );
+    const facilityStrengths = computeFacilityLeaveStrength(
+      employees,
+      summaries,
+      monthSchedule,
+      year,
+      month,
+      leaveSettings
+    );
+
+    const startY = drawInstitutionalHeader(
+      doc,
+      `LAPORAN REKAPITULASI & KEKUATAN CUTI PEGAWAI — ${monthName.toUpperCase()} ${year}`,
+      `Ringkasan Kekuatan Cuti per Tempat Tugas (Batas Maks. Serentak ${leaveSettings.maxConcurrentPct}%) & Sisa Hak Cuti Tahunan`,
+      filterSummary
+    );
+
+    // Table 1: Kekuatan Cuti per Tempat Tugas
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('A. Kekuatan Cuti Berdasarkan Tempat Tugas', 10, startY + 2);
+
+    autoTable(doc, {
+      startY: startY + 4,
+      head: [
+        [
+          'Tempat Tugas',
+          'Pegawai',
+          `Batas/Hr (${leaveSettings.maxConcurrentPct}%)`,
+          'Puncak Cuti',
+          'Siaga Min',
+          'Cuti Bln Ini',
+          `Cuti Thn ${year}`,
+          'Total Hak',
+          'Sisa Hak',
+        ],
+      ],
+      body: facilityStrengths.map((f) => [
+        f.tempatTugas,
+        String(f.totalEmployees),
+        `${f.maxConcurrentAllowed} org`,
+        f.peakConcurrentDay
+          ? `${f.peakConcurrentCount} org (Tgl ${f.peakConcurrentDay})`
+          : '0 org',
+        `${f.minReadinessPct.toFixed(1)}%`,
+        `${f.monthLeaveDaysTotal} hr`,
+        `${f.annualLeaveDaysTotal} hr`,
+        `${f.totalAnnualQuota} hr`,
+        `${f.totalRemainingQuota} hr`,
+      ]),
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7,
+        cellPadding: 1.4,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.15,
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { halign: 'left' },
+        1: { halign: 'right' },
+        2: { halign: 'right' },
+        3: { halign: 'center' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right' },
+        8: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+
+    const afterFacY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 25;
+
+    // Table 2: Rekap Cuti Setiap Pegawai
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('B. Rekapitulasi Cuti & Sisa Hak Cuti Setiap Pegawai', 10, afterFacY + 6);
+
+    autoTable(doc, {
+      startY: afterFacY + 8,
+      head: [
+        [
+          'No',
+          'Nama Dengan Gelar',
+          'Tempat Tugas',
+          'Jadwal',
+          `Tanggal Cuti (${shortMonth})`,
+          'Cuti Bln',
+          `Cuti ${year}`,
+          'Hak',
+          'Sisa',
+          'Status',
+        ],
+      ],
+      body: summaries.map((s) => [
+        String(s.emp.no),
+        s.emp.nama,
+        getShortFacilityName(s.emp.tempatTugas),
+        s.emp.jadwalJamKerja,
+        s.monthLeaveDays.length > 0
+          ? s.monthLeaveDays.map((d) => `${d} ${shortMonth}`).join(', ')
+          : '-',
+        String(s.monthLeaveCount),
+        String(s.annualLeaveCount),
+        String(s.annualQuota),
+        String(s.remainingQuota),
+        s.quotaStatus,
+      ]),
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 6.6,
+        cellPadding: 1.2,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.15,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [219, 39, 119],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 8 },
+        1: { cellWidth: 46 },
+        2: { cellWidth: 34 },
+        3: { halign: 'center', cellWidth: 16 },
+        4: { cellWidth: 42 },
+        5: { halign: 'right', cellWidth: 14 },
+        6: { halign: 'right', cellWidth: 15 },
+        7: { halign: 'right', cellWidth: 12 },
+        8: { halign: 'right', cellWidth: 13, fontStyle: 'bold' },
+        9: { halign: 'center', cellWidth: 18 },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section === 'body' && data.column.index === 9) {
+          const val = String(data.cell.raw || '');
+          if (val === 'Habis' || val === 'Melebihi') {
+            data.cell.styles.fillColor = [254, 226, 226];
+            data.cell.styles.textColor = [185, 28, 28];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (val === 'Menipis') {
+            data.cell.styles.fillColor = [254, 243, 199];
+            data.cell.styles.textColor = [146, 64, 14];
+            data.cell.styles.fontStyle = 'bold';
+          }
+        }
+      },
+    });
+
+    const finalY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || afterFacY + 25;
+
+    drawLegendAndSignature(doc, finalY, [], monthHolidays, {
+      ...options,
+      includeLegend: false,
+    });
+    addPageFooters(doc);
+
+    const filename = `LAPORAN_REKAP_KEKUATAN_CUTI_${monthName.toUpperCase()}_${year}.pdf`;
+    doc.save(filename);
+    return filename;
+  }
+
+  if (options.reportType === 'recap') {
+    const startY = drawInstitutionalHeader(
+      doc,
+      `LAPORAN REKAPITULASI JAM KERJA PEGAWAI — ${monthName.toUpperCase()} ${year}`,
+      'Akumulasi Kehadiran per Kode Jam Kerja, Hari Kerja Efektif, dan Total Jam Kerja',
+      filterSummary
+    );
+
+    const headRow = [
+      'No',
+      'Nama Dengan Gelar',
+      'Tempat Tugas',
+      'Jadwal',
+      ...shiftCodes.map((s) => s.code),
+      'Efektif',
+      'Jam',
+    ];
+
+    const bodyRows = employees.map((emp) => {
+      const row = monthSchedule[emp.id] || {};
+      const counts: Record<string, number> = {};
+      let workDays = 0;
+      let totalHours = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const code = row[d];
+        if (!code) continue;
+        counts[code] = (counts[code] || 0) + 1;
+        const cfg = shiftMap.get(code);
+        if (cfg) {
+          if (cfg.isWorkDay) workDays++;
+          totalHours += cfg.hours;
+        }
+      }
+
+      return [
+        String(emp.no),
+        emp.nama,
+        getShortFacilityName(emp.tempatTugas),
+        emp.jadwalJamKerja,
+        ...shiftCodes.map((s) => (counts[s.code] ? String(counts[s.code]) : '-')),
+        `${workDays} hr`,
+        `${totalHours % 1 === 0 ? totalHours : totalHours.toFixed(1)}`,
+      ];
+    });
+
+    autoTable(doc, {
+      startY,
+      head: [headRow],
+      body: bodyRows,
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 6.5,
+        cellPadding: 1.2,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.15,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+        fontSize: 6.5,
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 8 },
+        1: { cellWidth: 44 },
+        2: { cellWidth: 34 },
+        3: { halign: 'center', cellWidth: 16 },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section === 'body' && data.column.index >= 4) {
+          data.cell.styles.halign = 'right';
+          if (data.column.index === headRow.length - 1) {
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.textColor = [15, 118, 110];
+          }
+        }
+      },
+    });
+
+    const finalY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 20;
+
+    drawLegendAndSignature(doc, finalY, shiftCodes, monthHolidays, options);
+    addPageFooters(doc);
+
+    const filename = `LAPORAN_REKAP_JAM_KERJA_${monthName.toUpperCase()}_${year}.pdf`;
+    doc.save(filename);
+    return filename;
+  }
+
+  // Monthly Matrix Schedule Report (Days 1..daysInMonth)
+  const startY = drawInstitutionalHeader(
+    doc,
+    `JADWAL JAM KERJA PEGAWAI — BULAN ${monthName.toUpperCase()} ${year}`,
+    'Daftar Jadwal Harian (Tanggal 1 s.d. Akhir Bulan), Hari Libur Nasional & Akhir Pekan Otomatis Libur',
+    filterSummary
+  );
+
+  const weekendColIndices = new Set<number>();
+  const holidayColIndices = new Set<number>();
+  const dayHeaders: string[] = [];
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, month - 1, d).getDay();
+    const iso = formatIsoDate(year, month, d);
+    const colIdx = 4 + (d - 1);
+    if (dow === 0 || dow === 6) weekendColIndices.add(colIdx);
+    if (holidayDates.has(iso)) holidayColIndices.add(colIdx);
+    dayHeaders.push(`${d}\n${DAY_2CHAR[dow]}`);
+  }
+
+  const headRow = ['No', 'Nama Pegawai', 'Tempat Tugas', 'Jadwal', ...dayHeaders, 'Hr', 'Jam'];
+
+  const dailyActiveTotals = new Array<number>(daysInMonth).fill(0);
+  // Keep raw full code per (row, col) for accurate tone coloring
+  const rawCodeGrid: string[][] = [];
+
+  const bodyRows = employees.map((emp) => {
+    const row = monthSchedule[emp.id] || {};
+    const rawRow: string[] = ['', '', '', ''];
+    const dayCells: string[] = [];
+    let workDays = 0;
+    let totalHours = 0;
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const code = row[d] || '';
+      rawRow.push(code);
+      dayCells.push(code ? compactPdfCode(code) : '');
+      if (code) {
+        const cfg = shiftMap.get(code);
+        if (cfg) {
+          if (cfg.isWorkDay) {
+            workDays++;
+            dailyActiveTotals[d - 1] += 1;
+          }
+          totalHours += cfg.hours;
+        }
+      }
+    }
+    rawRow.push('', '');
+    rawCodeGrid.push(rawRow);
+
+    return [
+      String(emp.no),
+      emp.nama,
+      getShortFacilityName(emp.tempatTugas),
+      emp.jadwalJamKerja,
+      ...dayCells,
+      String(workDays),
+      totalHours % 1 === 0 ? String(totalHours) : totalHours.toFixed(1),
+    ];
+  });
+
+  const footRow = [
+    '',
+    'Total Pegawai Bertugas / Hari',
+    '',
+    '',
+    ...dailyActiveTotals.map((n) => String(n)),
+    '',
+    '',
+  ];
+
+  const isF4 = options.paperSize === 'f4';
+  const dayColWidth = isF4 ? 6.5 : 5.75;
+
+  const columnStyles: Record<number, { cellWidth?: number; halign?: 'left' | 'center' | 'right' }> = {
+    0: { cellWidth: 6.5, halign: 'center' },
+    1: { cellWidth: isF4 ? 42 : 36, halign: 'left' },
+    2: { cellWidth: isF4 ? 29 : 25, halign: 'left' },
+    3: { cellWidth: isF4 ? 15 : 13.5, halign: 'center' },
+  };
+  for (let d = 0; d < daysInMonth; d++) {
+    columnStyles[4 + d] = { cellWidth: dayColWidth, halign: 'center' };
+  }
+  columnStyles[4 + daysInMonth] = { cellWidth: 7.5, halign: 'right' };
+  columnStyles[5 + daysInMonth] = { cellWidth: 9.5, halign: 'right' };
+
+  autoTable(doc, {
+    startY,
+    head: [headRow],
+    body: bodyRows,
+    foot: [footRow],
+    margin: { left: 10, right: 10, bottom: 12 },
+    theme: 'grid',
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+    styles: {
+      font: 'helvetica',
+      fontSize: isF4 ? 5.8 : 5.3,
+      cellPadding: { top: 1, right: 0.5, bottom: 1, left: 0.5 },
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.12,
+      valign: 'middle',
+      overflow: 'ellipsize',
+    },
+    headStyles: {
+      fillColor: [15, 118, 110],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      halign: 'center',
+      fontSize: isF4 ? 5.8 : 5.3,
+    },
+    footStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      halign: 'center',
+      fontSize: isF4 ? 5.8 : 5.3,
+    },
+    columnStyles,
+    didParseCell: (data: CellHookData) => {
+      const col = data.column.index;
+      if (data.section === 'head') {
+        if (holidayColIndices.has(col) || weekendColIndices.has(col)) {
+          data.cell.styles.fillColor = [185, 28, 28];
+          data.cell.styles.textColor = [255, 255, 255];
+        }
+      } else if (data.section === 'body') {
+        if (col >= 4 && col < 4 + daysInMonth) {
+          const rawCode = rawCodeGrid[data.row.index]?.[col] || '';
+          const cfg = rawCode ? shiftMap.get(rawCode) : undefined;
+          if (rawCode === 'OFF' || (holidayColIndices.has(col) && !rawCode)) {
+            data.cell.styles.fillColor = [220, 38, 38];
+            data.cell.styles.textColor = [255, 255, 255];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (cfg) {
+            const rgb = PDF_TONE_RGB[cfg.tone];
+            data.cell.styles.fillColor = rgb.fill;
+            data.cell.styles.textColor = rgb.text;
+            data.cell.styles.fontStyle = 'bold';
+          } else if (weekendColIndices.has(col)) {
+            data.cell.styles.fillColor = [254, 226, 226];
+          }
+        } else if (col === 5 + daysInMonth) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.textColor = [15, 118, 110];
+        }
+      } else if (data.section === 'foot' && col === 1) {
+        data.cell.styles.halign = 'left';
+      }
+    },
+  });
+
+  const finalY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+      ?.finalY || startY + 20;
+
+  // Include compact abbreviation note in legend for schedule PDF
+  const pdfLegendCodes: ShiftCodeConfig[] = shiftCodes.map((sc) => {
+    const abbr = compactPdfCode(sc.code);
+    return abbr !== sc.code ? { ...sc, code: `${abbr} (${sc.code})` } : sc;
+  });
+
+  drawLegendAndSignature(doc, finalY, pdfLegendCodes, monthHolidays, options);
+  addPageFooters(doc);
+
+  const filename = `LAPORAN_JADWAL_JAM_KERJA_${monthName.toUpperCase()}_${year}.pdf`;
+  doc.save(filename);
+  return filename;
+}

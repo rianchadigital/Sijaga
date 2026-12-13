@@ -1,0 +1,147 @@
+export type JadwalGroup = 'Manajemen' | 'Rajal' | 'TIM A' | 'TIM B' | string;
+
+export type StatusKepegawaian =
+  | 'PNS'
+  | 'PPPK'
+  | 'PPPK PW'
+  | 'NON PNS'
+  | 'PJLP'
+  | string;
+
+export interface Employee {
+  id: string;
+  no: number;
+  nama: string;
+  tempatTugas: string;
+  jabatan: string;
+  jadwalJamKerja: JadwalGroup;
+  statusKepegawaian: StatusKepegawaian;
+  nip: string;
+}
+
+export type ShiftCategory = 'Shift' | 'Rawat Jalan' | 'Manajemen' | 'Libur & Cuti';
+
+export type ShiftColorTone =
+  | 'red'
+  | 'teal'
+  | 'sky'
+  | 'blue'
+  | 'indigo'
+  | 'violet'
+  | 'amber'
+  | 'slate'
+  | 'rose'
+  | 'orange'
+  | 'emerald'
+  | 'green'
+  | 'lime'
+  | 'cyan';
+
+export interface ShiftCodeConfig {
+  code: string;
+  label: string;
+  startTime: string;
+  endTime: string;
+  hours: number;
+  category: ShiftCategory;
+  isWorkDay: boolean;
+  tone: ShiftColorTone;
+  description: string;
+}
+
+/**
+ * Schedule map keyed by:
+ *   monthKey ("YYYY-MM") -> employeeId -> day (1..31) -> shiftCode
+ */
+export type MonthSchedule = Record<string, Record<number, string>>;
+export type ScheduleStore = Record<string, MonthSchedule>;
+
+export interface HolidayItem {
+  date: string; // YYYY-MM-DD
+  name: string;
+}
+
+export type ActiveTab =
+  | 'sheet'
+  | 'leave-calendar'
+  | 'leave-request'
+  | 'leave-recap'
+  | 'reports'
+  | 'recap'
+  | 'employees'
+  | 'settings';
+
+export type ReportPeriodMode = 'monthly' | 'annual';
+
+export type LeaveQuotaMap = Record<string, number>;
+
+export interface LeaveSettings {
+  defaultAnnualQuota: number;
+  maxConcurrentPct: number;
+}
+
+export type LeaveRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface LeaveRequestDateEntry {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  iso: string; // YYYY-MM-DD
+}
+
+export interface LeaveRequest {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeNip: string;
+  tempatTugas: string;
+  jadwalJamKerja: string;
+  statusKepegawaian: string;
+  leaveCode: 'CT' | 'IZIN';
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  dates: LeaveRequestDateEntry[];
+  totalDays: number;
+  reason: string;
+  contactPhone: string;
+  status: LeaveRequestStatus;
+  createdAt: string; // ISO timestamp
+  validatedBy?: string;
+  validatorRole?: string;
+  validatedRole?: string;
+  validatedAt?: string;
+  validatorNote?: string;
+}
+
+export interface AdminAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  roleTitle: string;
+  passwordHash: string;
+}
+
+export interface SpreadsheetDbConfig {
+  sheetUrl: string;
+  sheetName: string;
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
+  gasWebAppUrl?: string;
+  gasApiToken?: string;
+  gasAutoSyncLeave?: boolean;
+  gasLastSyncedAt?: string;
+  gasLastSyncSummary?: string;
+  gasSpreadsheetName?: string;
+}
+
+export interface FilterState {
+  year: number;
+  month: number; // 1..12
+  tempatTugas: string;
+  jadwalJamKerja: string;
+  statusKepegawaian: string;
+  jabatan: string;
+  shiftCodeFilter: string; // '' | '__EMPTY__' | shift code
+  shiftCodeDay: number | 'all'; // 'all' or specific day 1..31
+  search: string;
+}

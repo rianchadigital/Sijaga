@@ -1,0 +1,527 @@
+'use client';
+
+import React from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarPlus,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
+import {
+  Employee,
+  HolidayItem,
+  LeaveSettings,
+  MonthSchedule,
+} from '@/lib/types';
+import {
+  formatIsoDate,
+  getDaysInMonth,
+  getShortFacilityName,
+  INDONESIAN_DAY_SHORT,
+  INDONESIAN_MONTHS,
+} from '@/lib/schedule-defaults';
+import { isLeaveCode } from '@/lib/leave-utils';
+
+interface LeaveCalendarViewProps {
+  employees: Employee[];
+  monthSchedule: MonthSchedule;
+  holidays: HolidayItem[];
+  year: number;
+  month: number;
+  selectedFacility: string;
+  leaveSettings: LeaveSettings;
+  onAssignLeave: (employeeId: string, day: number) => void;
+  onCancelLeave: (emp: Employee, day: number) => void;
+  onGoToSheet: () => void;
+  onGoToLeaveRequest?: () => void;
+  readOnly?: boolean;
+}
+
+const FULL_DAY_NAMES = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+] as const;
+
+function shortenName(nama: string): string {
+  const withoutTitle = nama.split(',')[0].trim();
+  if (withoutTitle.length <= 18) return withoutTitle;
+  const parts = withoutTitle.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0]} ${parts[1]}`;
+  }
+  return withoutTitle.slice(0, 17) + '…';
+}
+
+export default function LeaveCalendarView({
+  employees,
+  monthSchedule,
+  holidays,
+  year,
+  month,
+  selectedFacility,
+  leaveSettings,
+  onAssignLeave,
+  onCancelLeave,
+  onGoToSheet,
+  onGoToLeaveRequest,
+  readOnly = false,
+}: LeaveCalendarViewProps) {
+  const daysInMonth = getDaysInMonth(year, month);
+  const firstDow = new Date(year, month - 1, 1).getDay(); // 0=Sun..6=Sat
+  const monthName = INDONESIAN_MONTHS[month - 1];
+
+  const [selectedDay, setSelectedDay] = React.useState<number>(1);
+  const [quickEmployeeId, setQuickEmployeeId] = React.useState<string>('');
+
+  const safeSelectedDay = Math.min(selectedDay, daysInMonth);
+
+  const holidayMap = React.useMemo(() => {
+    const map = new Map<number, string>();
+    for (const h of holidays) {
+      for (let d = 1; d <= daysInMonth; d++) {
+        if (h.date === formatIsoDate(year, month, d)) {
+          map.set(d, h.name);
+        }
+      }
+    }
+    return map;
+  }, [holidays, year, month, daysInMonth]);
+
+  // Build day -> list of employees on leave (CT) automatically from currentMonthSchedule
+  const { leavesByDay, totalLeaveDays, uniqueLeaveEmployees, peakDay, peakCount } =
+    React.useMemo(() => {
+      const byDay = new Map<number, Employee[]>();
+      const uniqueIds = new Set<string>();
+      let total = 0;
+      let bestDay: number | null = null;
+      let bestCount = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const list: Employee[] = [];
+        for (const emp of employees) {
+          if (isLeaveCode(monthSchedule[emp.id]?.[d])) {
+            list.push(emp);
+            uniqueIds.add(emp.id);
+            total++;
+          }
+        }
+        byDay.set(d, list);
+        if (list.length > bestCount) {
+          bestCount = list.length;
+          bestDay = d;
+        }
+      }
+
+      return {
+        leavesByDay: byDay,
+        totalLeaveDays: total,
+        uniqueLeaveEmployees: uniqueIds.size,
+        peakDay: bestDay,
+        peakCount: bestCount,
+      };
+    }, [employees, monthSchedule, daysInMonth]);
+
+  const maxConcurrentAllowed = Math.max(
+    1,
+    Math.floor((employees.length * leaveSettings.maxConcurrentPct) / 100)
+  );
+
+  // Calendar cells including leading/trailing blanks for 7-column grid
+  const calendarCells = React.useMemo(() => {
+    const cells: (number | null)[] = [];
+    for (let i = 0; i < firstDow; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }, [firstDow, daysInMonth]);
+
+  const selectedDayLeaves = React.useMemo(
+    () => leavesByDay.get(safeSelectedDay) || [],
+    [leavesByDay, safeSelectedDay]
+  );
+  const selectedDayLeaveIds = React.useMemo(
+    () => new Set(selectedDayLeaves.map((e) => e.id)),
+    [selectedDayLeaves]
+  );
+  const availableForQuickLeave = React.useMemo(
+    () => employees.filter((e) => !selectedDayLeaveIds.has(e.id)),
+    [employees, selectedDayLeaveIds]
+  );
+
+  const selectedDateObj = new Date(year, month - 1, safeSelectedDay);
+  const selectedDayName = FULL_DAY_NAMES[selectedDateObj.getDay()];
+  const selectedHoliday = holidayMap.get(safeSelectedDay);
+  const activeStandbyCount = Math.max(
+    0,
+    employees.length - selectedDayLeaves.length
+  );
+  const readinessPct =
+    employees.length > 0 ? (activeStandbyCount / employees.length) * 100 : 100;
+  const isSelectedOverLimit = selectedDayLeaves.length > maxConcurrentAllowed;
+
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickEmployeeId) return;
+    onAssignLeave(quickEmployeeId, safeSelectedDay);
+    setQuickEmployeeId('');
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top 4-Column Metric Strip */}
+      <section
+        aria-label="Ringkasan kalender cuti bulanan"
+        className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+      >
+        <div className="p-4 lg:p-5">
+          <div className="text-xs font-medium text-slate-500">
+            Total Hari Cuti (CT)
+          </div>
+          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-pink-700">
+            {totalLeaveDays}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Otomatis tersinkron dari Sheet Jam Kerja
+          </div>
+        </div>
+
+        <div className="p-4 lg:p-5">
+          <div className="text-xs font-medium text-slate-500">
+            Pegawai Mengambil Cuti
+          </div>
+          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            {uniqueLeaveEmployees}
+          </div>
+          <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+            Dari {employees.length} pegawai terfilter
+          </div>
+        </div>
+
+        <div className="p-4 lg:p-5">
+          <div className="text-xs font-medium text-slate-500">
+            Puncak Cuti Serentak
+          </div>
+          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            {peakCount} org
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {peakDay
+              ? `Tertinggi pada ${peakDay} ${monthName} ${year}`
+              : 'Belum ada pegawai cuti bulan ini'}
+          </div>
+        </div>
+
+        <div className="p-4 lg:p-5">
+          <div className="text-xs font-medium text-slate-500">
+            Batas Cuti Serentak / Hari
+          </div>
+          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-teal-800">
+            {maxConcurrentAllowed} org
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Maks. {leaveSettings.maxConcurrentPct}% kekuatan (
+            {selectedFacility ? getShortFacilityName(selectedFacility) : 'Semua Lokasi'})
+          </div>
+        </div>
+      </section>
+
+      {/* Main Split: Calendar Matrix (Left 8) + Day Detail & Quick Assign (Right 4) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* Monthly Leave Calendar Grid */}
+        <section
+          aria-label="Kalender bulanan pegawai cuti"
+          className="xl:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900">
+                Kalender Cuti Pegawai — {monthName} {year}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Setiap perubahan kode <strong className="text-pink-700 font-mono">CT</strong> di Sheet Jam Kerja otomatis tampil pada tanggal terkait.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onGoToSheet}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Buka Sheet Jam Kerja</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 7-Column Weekday Header */}
+          <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold">
+            {INDONESIAN_DAY_SHORT.map((dayName, idx) => (
+              <div
+                key={dayName}
+                className={`py-2 border-r last:border-r-0 border-slate-200 ${
+                  idx === 0 || idx === 6
+                    ? 'bg-red-600 text-white'
+                    : 'text-slate-600'
+                }`}
+              >
+                {dayName}
+              </div>
+            ))}
+          </div>
+
+          {/* Calendar Day Cells */}
+          <div className="grid grid-cols-7 divide-x divide-y divide-slate-200 border-b border-slate-100">
+            {calendarCells.map((day, idx) => {
+              if (day === null) {
+                return (
+                  <div
+                    key={`empty-${idx}`}
+                    className="min-h-[104px] bg-slate-50/60"
+                  />
+                );
+              }
+
+              const dow = new Date(year, month - 1, day).getDay();
+              const isWeekend = dow === 0 || dow === 6;
+              const holName = holidayMap.get(day);
+              const leaveList = leavesByDay.get(day) || [];
+              const isSelected = day === safeSelectedDay;
+              const overCap = leaveList.length > maxConcurrentAllowed;
+
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => setSelectedDay(day)}
+                  className={`min-h-[104px] p-2 text-left flex flex-col justify-start transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-teal-700 ${
+                    isSelected
+                      ? 'bg-teal-50/70 ring-2 ring-inset ring-teal-700'
+                      : holName || isWeekend
+                        ? 'bg-red-50/40 hover:bg-red-50/70'
+                        : 'bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  {/* Top Row: Day Number + Leave Count */}
+                  <div className="w-full flex items-center justify-between gap-1 mb-1">
+                    <span
+                      className={`font-mono tabular-nums text-xs font-semibold ${
+                        holName || isWeekend ? 'text-red-700' : 'text-slate-800'
+                      }`}
+                    >
+                      {day}
+                    </span>
+
+                    {leaveList.length > 0 && (
+                      <span
+                        className={`font-mono tabular-nums text-[10px] font-semibold ${
+                          overCap ? 'text-red-700' : 'text-pink-700'
+                        }`}
+                      >
+                        {leaveList.length} cuti
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Holiday Label */}
+                  {holName && (
+                    <div
+                      title={holName}
+                      className="w-full text-[10px] leading-tight text-red-700 font-medium truncate mb-1"
+                    >
+                      {holName}
+                    </div>
+                  )}
+
+                  {/* Employee Leave Entries */}
+                  {leaveList.length > 0 && (
+                    <div className="w-full space-y-1 mt-0.5">
+                      {leaveList.slice(0, 3).map((emp) => (
+                        <div
+                          key={emp.id}
+                          title={`${emp.nama} — ${emp.tempatTugas}`}
+                          className="w-full px-1.5 py-0.5 rounded bg-pink-600 text-white text-[10px] font-medium truncate leading-tight"
+                        >
+                          {shortenName(emp.nama)}
+                        </div>
+                      ))}
+                      {leaveList.length > 3 && (
+                        <div className="text-[10px] font-mono font-medium text-pink-800 pl-0.5">
+                          +{leaveList.length - 3} lainnya
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Over-capacity warning text */}
+                  {overCap && (
+                    <div className="mt-auto pt-1 text-[10px] font-semibold text-red-700 truncate">
+                      Melebihi batas
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right Side Panel: Selected Day Leave Detail & Quick Assign */}
+        <aside
+          aria-label="Detail cuti harian"
+          className="xl:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-slate-200">
+            <div className="text-xs text-slate-500">Detail Tanggal Terpilih</div>
+            <h3 className="font-display text-sm font-semibold text-slate-900 mt-0.5">
+              {selectedDayName}, {safeSelectedDay} {monthName} {year}
+            </h3>
+            {selectedHoliday && (
+              <div className="text-xs font-medium text-red-700 mt-1">
+                Libur Nasional: {selectedHoliday}
+              </div>
+            )}
+          </div>
+
+          {/* Daily Personnel Readiness Bar */}
+          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-700">
+                Kekuatan Personel Siaga
+              </span>
+              <span className="font-mono tabular-nums font-semibold text-slate-900">
+                {activeStandbyCount} / {employees.length} ({readinessPct.toFixed(1)}%)
+              </span>
+            </div>
+
+            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  isSelectedOverLimit ? 'bg-red-600' : 'bg-teal-600'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, readinessPct))}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-500 font-mono tabular-nums">
+                Cuti: {selectedDayLeaves.length} org · Batas: {maxConcurrentAllowed} org
+              </span>
+              {isSelectedOverLimit ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Melebihi Batas</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 font-medium text-teal-800">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Kekuatan Aman</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Employees on Leave List */}
+          <div className="p-5 space-y-4">
+            <div>
+              <div className="text-xs font-semibold text-slate-700 mb-2.5">
+                Pegawai Cuti ({selectedDayLeaves.length})
+              </div>
+
+              {selectedDayLeaves.length === 0 ? (
+                <div className="py-6 px-4 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg text-xs text-slate-500 leading-relaxed">
+                  Belum ada pegawai berstatus <strong className="font-mono text-pink-700">CT</strong> pada{' '}
+                  {safeSelectedDay} {monthName}.
+                  {readOnly
+                    ? ' Pegawai dapat mengajukan cuti melalui menu Permohonan Cuti.'
+                    : ' Ubah kode di Sheet Jam Kerja menjadi CT atau tambahkan langsung di bawah.'}
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[300px] overflow-y-auto">
+                  {selectedDayLeaves.map((emp) => (
+                    <li
+                      key={emp.id}
+                      className="px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-slate-900 truncate">
+                          {emp.nama}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {getShortFacilityName(emp.tempatTugas)} · {emp.jadwalJamKerja} ·{' '}
+                          {emp.statusKepegawaian}
+                        </div>
+                      </div>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => onCancelLeave(emp, safeSelectedDay)}
+                          title={`Batalkan cuti ${emp.nama} tanggal ${safeSelectedDay}`}
+                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded shrink-0 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Quick Assign Leave Form (Admin) or Request CTA (Employee) */}
+            {!readOnly ? (
+              <form
+                onSubmit={handleQuickAddSubmit}
+                className="pt-4 border-t border-slate-200 space-y-2.5"
+              >
+                <label
+                  htmlFor="quick-leave-employee"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Tetapkan Cuti (CT) Tanggal {safeSelectedDay} {monthName}
+                </label>
+                <select
+                  id="quick-leave-employee"
+                  value={quickEmployeeId}
+                  onChange={(e) => setQuickEmployeeId(e.target.value)}
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+                >
+                  <option value="">Pilih pegawai...</option>
+                  {availableForQuickLeave.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.no}. {emp.nama} ({getShortFacilityName(emp.tempatTugas)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={!quickEmployeeId}
+                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-medium text-white bg-pink-600 rounded-lg hover:bg-pink-700 disabled:opacity-40 transition-colors"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  <span>Simpan Status Cuti (CT)</span>
+                </button>
+              </form>
+            ) : (
+              onGoToLeaveRequest && (
+                <div className="pt-4 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={onGoToLeaveRequest}
+                    className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5" />
+                    <span>Ajukan Permohonan Cuti</span>
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
