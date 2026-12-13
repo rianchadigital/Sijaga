@@ -1,5 +1,7 @@
 import type {NextConfig} from 'next';
 
+const isHostingerStatic = process.env.HOSTINGER_STATIC === '1';
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   eslint: {
@@ -19,7 +21,8 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  output: 'standalone',
+  output: isHostingerStatic ? 'export' : 'standalone',
+  trailingSlash: isHostingerStatic,
   transpilePackages: ['motion'],
   webpack: (config, {dev}) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.

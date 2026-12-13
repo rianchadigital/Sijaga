@@ -28,6 +28,7 @@ import {
   SpreadsheetDbConfig,
 } from '@/lib/types';
 import { GAS_CODE_GS } from '@/lib/gas-template';
+import { callGasEndpoint } from '@/lib/gas-client';
 
 export interface GasDatabasePayload {
   employees: Employee[];
@@ -110,26 +111,12 @@ export default function GasDatabasePanel({
       return null;
     }
 
-    const res = await fetch('/api/gas-sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        webAppUrl: targetUrl,
-        token: effectiveToken.trim(),
-        action,
-        payload,
-      }),
+    return callGasEndpoint({
+      webAppUrl: targetUrl,
+      token: effectiveToken.trim(),
+      action,
+      payload,
     });
-
-    const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok || data.ok === false) {
-      throw new Error(
-        typeof data.error === 'string'
-          ? data.error
-          : 'Gagal terhubung ke Google Apps Script.'
-      );
-    }
-    return data;
   };
 
   const handlePing = async () => {

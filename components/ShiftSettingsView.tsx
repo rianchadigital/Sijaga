@@ -180,6 +180,12 @@ export default function ShiftSettingsView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: targetUrl }),
       });
+      if (res.status === 404 || res.status === 405) {
+        setSyncError(
+          'Mode hosting statis terdeteksi (endpoint server /api tidak aktif). Gunakan integrasi Google Apps Script (GAS / Code.gs) di atas atau fitur Impor File CSV Lokal.'
+        );
+        return;
+      }
       const data = (await res.json()) as {
         csvText?: string;
         resolvedUrl?: string;

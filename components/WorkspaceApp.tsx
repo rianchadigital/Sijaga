@@ -36,6 +36,7 @@ import {
 import { DEFAULT_LEAVE_SETTINGS, isLeaveCode } from '@/lib/leave-utils';
 import { computeWorkReport, exportWorkReportToCsv } from '@/lib/report-utils';
 import { getDefaultAdminAccounts } from '@/lib/auth-utils';
+import { callGasEndpoint } from '@/lib/gas-client';
 import Sidebar from './Sidebar';
 import TopHeader from './TopHeader';
 import FilterBar from './FilterBar';
@@ -819,15 +820,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
       // Optional automatic push to Google Apps Script DB_PERMOHONAN_CUTI when configured
       if (spreadsheetDb.gasAutoSyncLeave && spreadsheetDb.gasWebAppUrl) {
-        fetch('/api/gas-sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            webAppUrl: spreadsheetDb.gasWebAppUrl,
-            token: spreadsheetDb.gasApiToken || '',
-            action: 'submitLeaveRequest',
-            payload: newReq,
-          }),
+        callGasEndpoint({
+          webAppUrl: spreadsheetDb.gasWebAppUrl,
+          token: spreadsheetDb.gasApiToken || '',
+          action: 'submitLeaveRequest',
+          payload: newReq,
         }).catch(() => {
           // Keep local record intact even if GAS endpoint is temporarily unreachable
         });
