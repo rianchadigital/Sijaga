@@ -1,0 +1,53 @@
+name: Build & Sync SIJAGA untuk Hostinger
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-hostinger:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build static bundle untuk Hostinger (out/)
+        env:
+          NEXT_PUBLIC_GAS_WEB_APP_URL: ${{ vars.NEXT_PUBLIC_GAS_WEB_APP_URL || secrets.GAS_WEB_APP_URL }}
+        run: npm run build:hostinger
+
+      - name: Verifikasi hasil build (index.html, .htaccess, sijaga-config.json)
+        run: |
+          test -f out/index.html
+          test -f out/.htaccess
+          test -f out/sijaga-config.json
+          touch out/.nojekyll
+
+      - name: Publish isi out/ ke branch hostinger-deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b hostinger-deploy
+          git add -A
+          git commit -m "Deploy SIJAGA ke Hostinger (${GITHUB_SHA::7})"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin hostinger-deploy

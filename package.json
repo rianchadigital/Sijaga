@@ -6,8 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "build:hostinger": "node scripts/build-hostinger.mjs",
-    "start": "next start",
-    "start:standalone": "node .next/standalone/server.js",
+    "start": "node scripts/start-server.mjs",
+    "start:standalone": "node scripts/start-server.mjs",
     "lint": "eslint .",
     "clean": "next clean"
   },

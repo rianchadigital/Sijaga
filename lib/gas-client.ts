@@ -1,15 +1,16 @@
 /**
- * Client helper for calling Google Apps Script (GAS) Web App.
- * 1) Uses Next.js server-side proxy (/api/gas-sync) when running on Node.js.
- * 2) Automatically falls back to direct browser POST (Content-Type: text/plain)
- *    when hosted as a static export (e.g., Hostinger Shared Hosting public_html)
- *    where /api/* routes are unavailable.
+ * Client helpers for Global GAS Configuration & Google Apps Script (GAS) Web App sync.
+ * - Zero localStorage persistence: global GAS URL is resolved from server (/api/global-config),
+ *   global static config (/sijaga-config.json), or build-time env (NEXT_PUBLIC_GAS_WEB_APP_URL).
+ * - Automatically falls back from Next.js proxy (/api/gas-sync) to direct GAS POST
+ *   (Content-Type: text/plain) when hosted statically on Hostinger Shared Hosting.
  */
 
 export type GasClientAction =
   | 'ping'
   | 'setup'
   | 'pullAll'
+  | 'pullIfChanged'
   | 'pushAll'
   | 'submitLeaveRequest';
 
@@ -20,7 +21,13 @@ export interface GasClientRequest {
   payload?: unknown;
 }
 
-function isValidGasWebAppUrl(raw: string): boolean {
+export interface GlobalGasConfig {
+  gasWebAppUrl: string;
+  autoRefreshSeconds: number;
+  hasServerToken?: boolean;
+}
+
+export function isValidGasWebAppUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
     return (
@@ -30,6 +37,107 @@ function isValidGasWebAppUrl(raw: string): boolean {
     );
   } catch {
     return false;
+  }
+}
+
+export async function loadGlobalGasConfig(): Promise<GlobalGasConfig> {
+  const buildEnvUrl = (process.env.NEXT_PUBLIC_GAS_WEB_APP_URL || '').trim();
+
+  // 1. Try Next.js server global config endpoint (Node.js / AI Studio / Hostinger Node.js)
+  try {
+    const res = await fetch(`/api/global-config?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = (await res.json()) as Partial<GlobalGasConfig>;
+        const url =
+          typeof data.gasWebAppUrl === 'string' && data.gasWebAppUrl.trim()
+            ? data.gasWebAppUrl.trim()
+            : buildEnvUrl;
+        return {
+          gasWebAppUrl: url,
+          autoRefreshSeconds:
+            typeof data.autoRefreshSeconds === 'number' &&
+            data.autoRefreshSeconds >= 2
+              ? data.autoRefreshSeconds
+              : 2,
+          hasServerToken: Boolean(data.hasServerToken),
+        };
+      }
+    }
+  } catch {
+    // Fall through to static sijaga-config.json
+  }
+
+  // 2. Try static /sijaga-config.json (Hostinger Shared Hosting public_html)
+  try {
+    const res = await fetch(`/sijaga-config.json?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = (await res.json()) as Partial<GlobalGasConfig>;
+        const url =
+          typeof data.gasWebAppUrl === 'string' && data.gasWebAppUrl.trim()
+            ? data.gasWebAppUrl.trim()
+            : buildEnvUrl;
+        return {
+          gasWebAppUrl: url,
+          autoRefreshSeconds:
+            typeof data.autoRefreshSeconds === 'number' &&
+            data.autoRefreshSeconds >= 2
+              ? data.autoRefreshSeconds
+              : 2,
+        };
+      }
+    }
+  } catch {
+    // Fall through to build env
+  }
+
+  return {
+    gasWebAppUrl: buildEnvUrl,
+    autoRefreshSeconds: 2,
+  };
+}
+
+export async function saveGlobalGasConfigToServer(
+  gasWebAppUrl: string,
+  autoRefreshSeconds = 2
+): Promise<{ savedOnServer: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/global-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gasWebAppUrl: gasWebAppUrl.trim(),
+        autoRefreshSeconds,
+      }),
+    });
+
+    if (res.status === 404 || res.status === 405) {
+      return { savedOnServer: false };
+    }
+
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return { savedOnServer: false };
+    }
+
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || data.ok === false) {
+      return {
+        savedOnServer: false,
+        error: data.error || 'Gagal menyimpan konfigurasi global.',
+      };
+    }
+
+    return { savedOnServer: true };
+  } catch {
+    return { savedOnServer: false };
   }
 }
 
@@ -52,7 +160,6 @@ export async function callGasEndpoint(
       }),
     });
 
-    // If running on static hosting (Hostinger Shared Hosting), /api/gas-sync returns 404 or 405
     if (proxyRes.status !== 404 && proxyRes.status !== 405) {
       const contentType = proxyRes.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
@@ -68,7 +175,6 @@ export async function callGasEndpoint(
       }
     }
   } catch (err) {
-    // Re-throw explicit API errors; fall through only on network/static-host missing route
     if (err instanceof Error && !err.message.includes('Failed to fetch')) {
       throw err;
     }

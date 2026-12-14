@@ -1,18 +1,28 @@
 /**
  * ============================================================================
- * SIJAGA — SISTEM INFORMASI JAM KERJA DAN CUTI PEGAWAI (DATABASE SPREADSHEET)
+ * SIJAGA — SISTEM INFORMASI JAM KERJA DAN CUTI PEGAWAI (DATABASE GLOBAL)
  * PUSKESMAS KEPULAUAN SERIBU SELATAN — DINAS KESEHATAN PROVINSI DKI JAKARTA
  * ============================================================================
  *
- * File ini identik dengan template Code.gs di dalam aplikasi web
- * (menu Pengaturan & Database -> Database Spreadsheet -> Kode Code.gs).
+ * FITUR DATABASE GLOBAL & AUTO-REFRESH 2 DETIK:
+ * - Seluruh data (Pegawai, Jadwal, Permohonan Cuti, Kode Shift, Libur Nasional,
+ *   Pengaturan Cuti, dan Akun Admin/PIC) tersimpan terpusat di Google Sheets.
+ * - Menggunakan DB_VERSION ringan di ScriptProperties sehingga polling 2 detik
+ *   dari banyak browser berlangsung sangat cepat tanpa membebani Spreadsheet.
+ * - Edit langsung di Google Sheets juga otomatis terdeteksi melalui trigger onEdit().
  *
- * Langkah singkat:
- * 1. Buka Google Sheets -> Ekstensi -> Apps Script.
- * 2. Tempel seluruh isi file ini ke Code.gs, lalu simpan.
- * 3. Jalankan fungsi setupDatabase() untuk membuat 6 sheet database otomatis.
- * 4. Deploy -> Deployment baru -> Aplikasi Web -> Akses: "Siapa saja (Anyone)".
- * 5. Salin URL /exec ke aplikasi web.
+ * CARA INSTALASI / UPDATE (GOOGLE APPS SCRIPT / GAS):
+ * 1. Buka Google Spreadsheet master Anda -> Ekstensi (Extensions) > Apps Script.
+ * 2. Hapus isi Code.gs lama, lalu tempel (paste) seluruh kode ini dan Simpan (Ctrl+S).
+ * 3. Pilih fungsi "setupDatabase" di toolbar atas, lalu klik "Jalankan (Run)".
+ *    -> Otomatis membuat/memperbarui 7 sheet database (termasuk DB_ADMIN).
+ * 4. Klik "Terapkan (Deploy)" > "Deployment baru (New deployment)"
+ *    (atau "Kelola deployment" > ikon pensil > Versi: "Versi baru" agar URL /exec tetap sama):
+ *    - Jenis: Aplikasi Web (Web app)
+ *    - Jalankan sebagai (Execute as): Saya (Me)
+ *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)
+ * 5. Salin URL Aplikasi Web (/exec) lalu simpan secara GLOBAL di menu SIJAGA:
+ *    Pengaturan & Database > Database Spreadsheet > Simpan Global (Semua Browser).
  */
 
 var SHEET_NAMES = {
@@ -22,52 +32,122 @@ var SHEET_NAMES = {
   KODE_SHIFT: 'DB_KODE_SHIFT',
   LIBUR: 'DB_LIBUR_NASIONAL',
   PENGATURAN: 'DB_PENGATURAN',
+  ADMIN: 'DB_ADMIN',
 };
 
 var HEADER_BG = '#0F766E';
 var HEADER_FG = '#FFFFFF';
+var DB_VERSION_KEY = 'SIJAGA_DB_VERSION';
 
+/**
+ * Menambahkan menu kustom di Google Sheets agar admin bisa menjalankan
+ * setupDatabase() langsung dari toolbar Spreadsheet.
+ */
 function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('SIJAGA Database')
-      .addItem('1. Setup / Buat Struktur Database', 'setupDatabase')
+      .addItem('1. Setup / Perbarui 7 Sheet Database', 'setupDatabase')
       .addItem('2. Cek Status Database', 'showDatabaseStatusAlert')
+      .addItem('3. Paksa Sinkronisasi Semua Browser', 'forceBumpVersionMenu')
       .addToUi();
   } catch (err) {
-    // Abaikan di luar konteks UI Spreadsheet
+    // Abaikan jika dijalankan di luar konteks UI Spreadsheet
   }
 }
 
+/**
+ * Deteksi otomatis jika admin mengedit sel langsung di Google Sheets
+ * sehingga semua browser SIJAGA langsung menarik pembaruan dalam 2 detik.
+ */
+function onEdit() {
+  try {
+    bumpDbVersion_();
+  } catch (err) {
+    // Abaikan jika gagal memperbarui properti
+  }
+}
+
+function forceBumpVersionMenu() {
+  var v = bumpDbVersion_();
+  SpreadsheetApp.getUi().alert(
+    'Sinkronisasi Dipicu',
+    'Versi database diperbarui ke ' + v + '. Semua browser SIJAGA akan memuat ulang data terbaru dalam 2 detik.',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+/**
+ * FUNGSI UTAMA SETUP DATABASE:
+ * Membuat 7 sheet database lengkap dengan kolom header, freeze row,
+ * lebar kolom, serta data bawaan Kode Shift & Libur Nasional jika masih kosong.
+ */
 function setupDatabase() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) {
-    throw new Error('Spreadsheet aktif tidak ditemukan.');
+    throw new Error('Spreadsheet aktif tidak ditemukan. Pastikan script terikat pada Google Sheets.');
   }
 
   var schemas = [
     {
       name: SHEET_NAMES.PEGAWAI,
-      headers: ['id', 'no', 'nama', 'tempatTugas', 'jabatan', 'jadwalJamKerja', 'statusKepegawaian', 'nip'],
+      headers: [
+        'id',
+        'no',
+        'nama',
+        'tempatTugas',
+        'jabatan',
+        'jadwalJamKerja',
+        'statusKepegawaian',
+        'nip',
+      ],
       widths: [110, 50, 220, 210, 200, 120, 130, 175],
     },
     {
       name: SHEET_NAMES.JADWAL,
-      headers: ['monthKey', 'employeeId', 'nama', 'tempatTugas', 'jadwalJamKerja', 'statusKepegawaian'].concat(buildDayHeaders_()),
+      headers: ['monthKey', 'employeeId', 'nama', 'tempatTugas', 'jadwalJamKerja', 'statusKepegawaian']
+        .concat(buildDayHeaders_()),
       widths: [95, 110, 200, 190, 110, 115],
     },
     {
       name: SHEET_NAMES.CUTI,
       headers: [
-        'id', 'employeeId', 'employeeName', 'employeeNip', 'tempatTugas', 'jadwalJamKerja', 'statusKepegawaian',
-        'leaveCode', 'startDate', 'endDate', 'totalDays', 'datesJson', 'reason', 'contactPhone', 'status',
-        'createdAt', 'validatedBy', 'validatedRole', 'validatedAt', 'validatorNote',
+        'id',
+        'employeeId',
+        'employeeName',
+        'employeeNip',
+        'tempatTugas',
+        'jadwalJamKerja',
+        'statusKepegawaian',
+        'leaveCode',
+        'startDate',
+        'endDate',
+        'totalDays',
+        'datesJson',
+        'reason',
+        'contactPhone',
+        'status',
+        'createdAt',
+        'validatedBy',
+        'validatedRole',
+        'validatedAt',
+        'validatorNote',
       ],
       widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200],
     },
     {
       name: SHEET_NAMES.KODE_SHIFT,
-      headers: ['code', 'label', 'startTime', 'endTime', 'hours', 'category', 'isWorkDay', 'tone', 'description'],
+      headers: [
+        'code',
+        'label',
+        'startTime',
+        'endTime',
+        'hours',
+        'category',
+        'isWorkDay',
+        'tone',
+        'description',
+      ],
       widths: [95, 180, 85, 85, 70, 120, 90, 90, 260],
     },
     {
@@ -79,6 +159,11 @@ function setupDatabase() {
       name: SHEET_NAMES.PENGATURAN,
       headers: ['key', 'valueJson', 'updatedAt'],
       widths: [180, 420, 180],
+    },
+    {
+      name: SHEET_NAMES.ADMIN,
+      headers: ['id', 'username', 'displayName', 'roleTitle', 'passwordHash'],
+      widths: [140, 140, 220, 200, 340],
     },
   ];
 
@@ -113,11 +198,18 @@ function setupDatabase() {
       }
     }
     if (def.name === SHEET_NAMES.JADWAL) {
-      for (var d = 1; d <= 31; d++) sheet.setColumnWidth(6 + d, 52);
+      for (var d = 1; d <= 31; d++) {
+        sheet.setColumnWidth(6 + d, 52);
+      }
       sheet.setFrozenColumns(3);
     }
-    if (isNew && def.name === SHEET_NAMES.KODE_SHIFT) seedDefaultShiftCodes_(sheet);
-    if (isNew && def.name === SHEET_NAMES.LIBUR) seedDefaultHolidays_(sheet);
+
+    if (isNew && def.name === SHEET_NAMES.KODE_SHIFT) {
+      seedDefaultShiftCodes_(sheet);
+    }
+    if (isNew && def.name === SHEET_NAMES.LIBUR) {
+      seedDefaultHolidays_(sheet);
+    }
     if (isNew && def.name === SHEET_NAMES.PENGATURAN) {
       sheet.getRange(2, 1, 2, 3).setValues([
         ['leaveSettings', JSON.stringify({ defaultAnnualQuota: 12, maxConcurrentPct: 20 }), new Date().toISOString()],
@@ -126,13 +218,16 @@ function setupDatabase() {
     }
   }
 
+  var version = bumpDbVersion_();
+
   return {
     ok: true,
-    message: 'Setup database selesai.',
+    message: 'Setup 7 sheet database selesai.',
     spreadsheetId: ss.getId(),
     spreadsheetName: ss.getName(),
     createdSheets: created,
     existingSheets: existing,
+    version: version,
     serverTime: new Date().toISOString(),
   };
 }
@@ -144,54 +239,152 @@ function showDatabaseStatusAlert() {
     var sh = ss.getSheetByName(name);
     return name + ': ' + (sh ? Math.max(0, sh.getLastRow() - 1) + ' baris' : 'BELUM ADA');
   });
-  SpreadsheetApp.getUi().alert('Status Database SIJAGA', names.join('\n'), SpreadsheetApp.getUi().ButtonSet.OK);
+  names.push('DB_VERSION: ' + getDbVersion_());
+  SpreadsheetApp.getUi().alert(
+    'Status Database SIJAGA',
+    names.join('\n'),
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
 }
 
+/**
+ * ENDPOINT HTTP GET:
+ * - ?action=ping                         -> cek koneksi & daftar sheet
+ * - ?action=pullAll                      -> tarik seluruh data database ke aplikasi web
+ * - ?action=pullIfChanged&lastVersion=.. -> cek versi ringan untuk auto-refresh 2 detik
+ */
 function doGet(e) {
   try {
     var params = (e && e.parameter) || {};
     var tokenCheck = verifyToken_(params.token || '');
-    if (!tokenCheck.ok) return jsonResponse_(tokenCheck);
+    if (!tokenCheck.ok) {
+      return jsonResponse_(tokenCheck);
+    }
 
     var action = params.action || 'ping';
-    if (action === 'ping') return jsonResponse_(getStatusPayload_());
-    if (action === 'pullAll') return jsonResponse_(pullAllDatabase_());
+    if (action === 'ping') {
+      return jsonResponse_(getStatusPayload_());
+    }
+    if (action === 'pullAll') {
+      return jsonResponse_(pullAllDatabase_());
+    }
+    if (action === 'pullIfChanged') {
+      return jsonResponse_(pullIfChanged_(params.lastVersion || ''));
+    }
     return jsonResponse_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: String(err) });
   }
 }
 
+/**
+ * ENDPOINT HTTP POST:
+ * Body JSON:
+ *   { action: 'ping'|'setup'|'pullAll'|'pullIfChanged'|'pushAll'|'submitLeaveRequest', token?: string, payload?: object }
+ *
+ * Read actions ('ping', 'pullAll', 'pullIfChanged') berjalan tanpa LockService
+ * agar polling auto-refresh 2 detik dari banyak browser tetap cepat dan bebas antrean.
+ */
 function doPost(e) {
-  var lock = LockService.getScriptLock();
+  var lock = null;
   try {
-    lock.waitLock(15000);
     var bodyText = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var body = JSON.parse(bodyText);
 
     var tokenCheck = verifyToken_(body.token || '');
-    if (!tokenCheck.ok) return jsonResponse_(tokenCheck);
+    if (!tokenCheck.ok) {
+      return jsonResponse_(tokenCheck);
+    }
 
     var action = body.action || 'ping';
-    if (action === 'ping') return jsonResponse_(getStatusPayload_());
-    if (action === 'setup') return jsonResponse_(setupDatabase());
-    if (action === 'pullAll') return jsonResponse_(pullAllDatabase_());
-    if (action === 'pushAll') return jsonResponse_(pushAllDatabase_(body.payload || {}));
-    if (action === 'submitLeaveRequest') return jsonResponse_(appendLeaveRequest_(body.payload || {}));
+
+    // Read-only actions (lock-free & fast)
+    if (action === 'pullIfChanged') {
+      var lastVer = body.payload && body.payload.lastVersion ? String(body.payload.lastVersion) : '';
+      return jsonResponse_(pullIfChanged_(lastVer));
+    }
+    if (action === 'ping') {
+      return jsonResponse_(getStatusPayload_());
+    }
+    if (action === 'pullAll') {
+      return jsonResponse_(pullAllDatabase_());
+    }
+
+    // Write actions (serialized safely via ScriptLock)
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+
+    if (action === 'setup') {
+      return jsonResponse_(setupDatabase());
+    }
+    if (action === 'pushAll') {
+      return jsonResponse_(pushAllDatabase_(body.payload || {}));
+    }
+    if (action === 'submitLeaveRequest') {
+      return jsonResponse_(appendLeaveRequest_(body.payload || {}));
+    }
 
     return jsonResponse_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: String(err) });
   } finally {
-    try { lock.releaseLock(); } catch (e2) {}
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (e2) {
+        // Abaikan jika lock tidak aktif
+      }
+    }
   }
 }
 
+// ============================================================================
+// VERSI DATABASE & POLLING CEPAT 2 DETIK
+// ============================================================================
+
+function getDbVersion_() {
+  var props = PropertiesService.getScriptProperties();
+  var ver = props.getProperty(DB_VERSION_KEY);
+  if (!ver) {
+    ver = String(Date.now());
+    props.setProperty(DB_VERSION_KEY, ver);
+  }
+  return ver;
+}
+
+function bumpDbVersion_() {
+  var ver = String(Date.now());
+  PropertiesService.getScriptProperties().setProperty(DB_VERSION_KEY, ver);
+  return ver;
+}
+
+function pullIfChanged_(lastVersion) {
+  var currentVersion = getDbVersion_();
+  if (lastVersion && String(lastVersion) === String(currentVersion)) {
+    return {
+      ok: true,
+      changed: false,
+      version: currentVersion,
+      serverTime: new Date().toISOString(),
+    };
+  }
+  var full = pullAllDatabase_();
+  full.changed = true;
+  full.version = currentVersion;
+  return full;
+}
+
+// ============================================================================
+// FUNGSI INTERNAL READ / WRITE DATABASE
+// ============================================================================
+
 function verifyToken_(incomingToken) {
   var expected = PropertiesService.getScriptProperties().getProperty('API_TOKEN');
-  if (!expected) return { ok: true };
+  if (!expected) {
+    return { ok: true };
+  }
   if (String(incomingToken || '') !== String(expected)) {
-    return { ok: false, error: 'API Token tidak valid.' };
+    return { ok: false, error: 'API Token tidak valid. Periksa pengaturan token di aplikasi dan Script Properties.' };
   }
   return { ok: true };
 }
@@ -211,6 +404,7 @@ function getStatusPayload_() {
     spreadsheetName: ss.getName(),
     spreadsheetUrl: ss.getUrl(),
     sheets: sheetInfo,
+    version: getDbVersion_(),
     serverTime: new Date().toISOString(),
   };
 }
@@ -230,6 +424,7 @@ function pullAllDatabase_() {
     };
   }).filter(function (e) { return e.id && e.nama; });
 
+  // Baca jadwal per monthKey -> employeeId -> { 1: code, ... }
   var schedules = {};
   var jadwalRows = readTableObjects_(ss.getSheetByName(SHEET_NAMES.JADWAL));
   for (var i = 0; i < jadwalRows.length; i++) {
@@ -246,9 +441,14 @@ function pullAllDatabase_() {
     schedules[mKey][empId] = dayMap;
   }
 
+  // Baca permohonan cuti
   var leaveRequests = readTableObjects_(ss.getSheetByName(SHEET_NAMES.CUTI)).map(function (r) {
     var parsedDates = [];
-    try { parsedDates = JSON.parse(String(r.datesJson || '[]')); } catch (e) { parsedDates = []; }
+    try {
+      parsedDates = JSON.parse(String(r.datesJson || '[]'));
+    } catch (e) {
+      parsedDates = [];
+    }
     return {
       id: String(r.id || ''),
       employeeId: String(r.employeeId || ''),
@@ -273,6 +473,7 @@ function pullAllDatabase_() {
     };
   }).filter(function (lr) { return lr.id && lr.employeeId; });
 
+  // Baca kode shift
   var shiftCodes = readTableObjects_(ss.getSheetByName(SHEET_NAMES.KODE_SHIFT)).map(function (r) {
     return {
       code: String(r.code || ''),
@@ -287,10 +488,15 @@ function pullAllDatabase_() {
     };
   }).filter(function (s) { return s.code; });
 
+  // Baca libur nasional
   var holidays = readTableObjects_(ss.getSheetByName(SHEET_NAMES.LIBUR)).map(function (r) {
-    return { date: formatIsoCell_(r.date), name: String(r.name || '') };
+    return {
+      date: formatIsoCell_(r.date),
+      name: String(r.name || ''),
+    };
   }).filter(function (h) { return h.date && h.name; });
 
+  // Baca pengaturan JSON
   var settingsRows = readTableObjects_(ss.getSheetByName(SHEET_NAMES.PENGATURAN));
   var leaveQuotas = {};
   var leaveSettings = null;
@@ -300,20 +506,47 @@ function pullAllDatabase_() {
     try {
       if (k === 'leaveQuotas' && raw) leaveQuotas = JSON.parse(raw);
       if (k === 'leaveSettings' && raw) leaveSettings = JSON.parse(raw);
-    } catch (e) {}
+    } catch (e) {
+      // Abaikan JSON rusak
+    }
   }
+
+  // Baca akun Admin/PIC global (DB_ADMIN)
+  var adminAccounts = readTableObjects_(ss.getSheetByName(SHEET_NAMES.ADMIN)).map(function (r) {
+    return {
+      id: String(r.id || ''),
+      username: String(r.username || ''),
+      displayName: String(r.displayName || ''),
+      roleTitle: String(r.roleTitle || 'PIC Kepegawaian'),
+      passwordHash: String(r.passwordHash || ''),
+    };
+  }).filter(function (a) { return a.id && a.username && a.passwordHash; });
 
   return {
     ok: true,
     spreadsheetName: ss.getName(),
+    version: getDbVersion_(),
     serverTime: new Date().toISOString(),
-    data: { employees: employees, schedules: schedules, leaveRequests: leaveRequests, shiftCodes: shiftCodes, holidays: holidays, leaveQuotas: leaveQuotas, leaveSettings: leaveSettings },
+    data: {
+      employees: employees,
+      schedules: schedules,
+      leaveRequests: leaveRequests,
+      shiftCodes: shiftCodes,
+      holidays: holidays,
+      leaveQuotas: leaveQuotas,
+      leaveSettings: leaveSettings,
+      adminAccounts: adminAccounts,
+    },
   };
 }
 
 function pushAllDatabase_(payload) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss.getSheetByName(SHEET_NAMES.PEGAWAI) || !ss.getSheetByName(SHEET_NAMES.JADWAL)) {
+  if (
+    !ss.getSheetByName(SHEET_NAMES.PEGAWAI) ||
+    !ss.getSheetByName(SHEET_NAMES.JADWAL) ||
+    !ss.getSheetByName(SHEET_NAMES.ADMIN)
+  ) {
     setupDatabase();
   }
 
@@ -322,17 +555,32 @@ function pushAllDatabase_(payload) {
   var leaveRequests = Array.isArray(payload.leaveRequests) ? payload.leaveRequests : [];
   var shiftCodes = Array.isArray(payload.shiftCodes) ? payload.shiftCodes : [];
   var holidays = Array.isArray(payload.holidays) ? payload.holidays : [];
+  var adminAccounts = Array.isArray(payload.adminAccounts) ? payload.adminAccounts : [];
 
+  // 1. Tulis DB_PEGAWAI
   if (employees.length > 0) {
     var empRows = employees.map(function (e) {
-      return [e.id || '', Number(e.no) || 0, e.nama || '', e.tempatTugas || '', e.jabatan || '', e.jadwalJamKerja || '', e.statusKepegawaian || '', "'" + String(e.nip || '')];
+      return [
+        e.id || '',
+        Number(e.no) || 0,
+        e.nama || '',
+        e.tempatTugas || '',
+        e.jabatan || '',
+        e.jadwalJamKerja || '',
+        e.statusKepegawaian || '',
+        "'" + String(e.nip || ''),
+      ];
     });
     overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PEGAWAI), empRows);
   }
 
+  // Index pegawai untuk memperkaya kolom nama & unit di DB_JADWAL
   var empById = {};
-  for (var i = 0; i < employees.length; i++) empById[employees[i].id] = employees[i];
+  for (var i = 0; i < employees.length; i++) {
+    empById[employees[i].id] = employees[i];
+  }
 
+  // 2. Tulis DB_JADWAL
   var jadwalRows = [];
   var monthKeys = Object.keys(schedules).sort();
   for (var m = 0; m < monthKeys.length; m++) {
@@ -343,61 +591,174 @@ function pushAllDatabase_(payload) {
       var empId = empIds[j];
       var dayMap = monthObj[empId] || {};
       var empInfo = empById[empId] || {};
-      var row = [mKey, empId, empInfo.nama || '', empInfo.tempatTugas || '', empInfo.jadwalJamKerja || '', empInfo.statusKepegawaian || ''];
-      for (var d = 1; d <= 31; d++) row.push(dayMap[d] || dayMap[String(d)] || '');
+      var row = [
+        mKey,
+        empId,
+        empInfo.nama || '',
+        empInfo.tempatTugas || '',
+        empInfo.jadwalJamKerja || '',
+        empInfo.statusKepegawaian || '',
+      ];
+      for (var d = 1; d <= 31; d++) {
+        row.push(dayMap[d] || dayMap[String(d)] || '');
+      }
       jadwalRows.push(row);
     }
   }
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.JADWAL), jadwalRows);
 
+  // 3. Tulis DB_PERMOHONAN_CUTI
   var cutiRows = leaveRequests.map(function (r) {
     return [
-      r.id || '', r.employeeId || '', r.employeeName || '', "'" + String(r.employeeNip || ''),
-      r.tempatTugas || '', r.jadwalJamKerja || '', r.statusKepegawaian || '', r.leaveCode || 'CT',
-      r.startDate || '', r.endDate || '', Number(r.totalDays) || 0, JSON.stringify(r.dates || []),
-      r.reason || '', "'" + String(r.contactPhone || ''), r.status || 'pending', r.createdAt || '',
-      r.validatedBy || '', r.validatedRole || '', r.validatedAt || '', r.validatorNote || '',
+      r.id || '',
+      r.employeeId || '',
+      r.employeeName || '',
+      "'" + String(r.employeeNip || ''),
+      r.tempatTugas || '',
+      r.jadwalJamKerja || '',
+      r.statusKepegawaian || '',
+      r.leaveCode || 'CT',
+      r.startDate || '',
+      r.endDate || '',
+      Number(r.totalDays) || 0,
+      JSON.stringify(r.dates || []),
+      r.reason || '',
+      "'" + String(r.contactPhone || ''),
+      r.status || 'pending',
+      r.createdAt || '',
+      r.validatedBy || '',
+      r.validatedRole || '',
+      r.validatedAt || '',
+      r.validatorNote || '',
     ];
   });
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.CUTI), cutiRows);
 
+  // 4. Tulis DB_KODE_SHIFT
   if (shiftCodes.length > 0) {
     var shiftRows = shiftCodes.map(function (sc) {
-      return [sc.code || '', sc.label || '', sc.startTime || '-', sc.endTime || '-', Number(sc.hours) || 0, sc.category || 'Shift', Boolean(sc.isWorkDay), sc.tone || 'teal', sc.description || ''];
+      return [
+        sc.code || '',
+        sc.label || '',
+        sc.startTime || '-',
+        sc.endTime || '-',
+        Number(sc.hours) || 0,
+        sc.category || 'Shift',
+        Boolean(sc.isWorkDay),
+        sc.tone || 'teal',
+        sc.description || '',
+      ];
     });
     overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.KODE_SHIFT), shiftRows);
   }
 
-  var holidayRows = holidays.map(function (h) { return [h.date || '', h.name || '']; });
+  // 5. Tulis DB_LIBUR_NASIONAL
+  var holidayRows = holidays.map(function (h) {
+    return [h.date || '', h.name || ''];
+  });
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.LIBUR), holidayRows);
 
+  // 6. Tulis DB_PENGATURAN
   var nowIso = new Date().toISOString();
-  overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PENGATURAN), [
+  var settingRows = [
     ['leaveSettings', JSON.stringify(payload.leaveSettings || { defaultAnnualQuota: 12, maxConcurrentPct: 20 }), nowIso],
     ['leaveQuotas', JSON.stringify(payload.leaveQuotas || {}), nowIso],
-  ]);
+  ];
+  overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PENGATURAN), settingRows);
+
+  // 7. Tulis DB_ADMIN (global admin/PIC accounts)
+  if (adminAccounts.length > 0) {
+    var adminRows = adminAccounts.map(function (a) {
+      return [
+        a.id || '',
+        a.username || '',
+        a.displayName || '',
+        a.roleTitle || 'PIC Kepegawaian',
+        a.passwordHash || '',
+      ];
+    });
+    overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.ADMIN), adminRows);
+  }
+
+  var newVersion = bumpDbVersion_();
 
   return {
     ok: true,
     spreadsheetName: ss.getName(),
+    version: newVersion,
     serverTime: nowIso,
-    summary: { employees: employees.length, scheduleRows: jadwalRows.length, months: monthKeys.length, leaveRequests: leaveRequests.length, shiftCodes: shiftCodes.length, holidays: holidays.length },
+    summary: {
+      employees: employees.length,
+      scheduleRows: jadwalRows.length,
+      months: monthKeys.length,
+      leaveRequests: leaveRequests.length,
+      shiftCodes: shiftCodes.length,
+      holidays: holidays.length,
+      adminAccounts: adminAccounts.length,
+    },
   };
 }
 
 function appendLeaveRequest_(req) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(SHEET_NAMES.CUTI);
-  if (!sheet) { setupDatabase(); sheet = ss.getSheetByName(SHEET_NAMES.CUTI); }
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.CUTI);
+  }
+
+  var reqId = String(req.id || ('lr-' + Date.now()));
+
+  // Hindari duplikasi ID jika permintaan dikirim ulang
+  var existingRows = readTableObjects_(sheet);
+  for (var i = 0; i < existingRows.length; i++) {
+    if (String(existingRows[i].id || '') === reqId) {
+      return {
+        ok: true,
+        duplicate: true,
+        spreadsheetName: ss.getName(),
+        version: getDbVersion_(),
+        serverTime: new Date().toISOString(),
+      };
+    }
+  }
+
   sheet.appendRow([
-    req.id || ('lr-' + Date.now()), req.employeeId || '', req.employeeName || '', "'" + String(req.employeeNip || ''),
-    req.tempatTugas || '', req.jadwalJamKerja || '', req.statusKepegawaian || '', req.leaveCode || 'CT',
-    req.startDate || '', req.endDate || '', Number(req.totalDays) || 0, JSON.stringify(req.dates || []),
-    req.reason || '', "'" + String(req.contactPhone || ''), req.status || 'pending', req.createdAt || new Date().toISOString(),
-    req.validatedBy || '', req.validatedRole || '', req.validatedAt || '', req.validatorNote || '',
+    reqId,
+    req.employeeId || '',
+    req.employeeName || '',
+    "'" + String(req.employeeNip || ''),
+    req.tempatTugas || '',
+    req.jadwalJamKerja || '',
+    req.statusKepegawaian || '',
+    req.leaveCode || 'CT',
+    req.startDate || '',
+    req.endDate || '',
+    Number(req.totalDays) || 0,
+    JSON.stringify(req.dates || []),
+    req.reason || '',
+    "'" + String(req.contactPhone || ''),
+    req.status || 'pending',
+    req.createdAt || new Date().toISOString(),
+    req.validatedBy || '',
+    req.validatedRole || '',
+    req.validatedAt || '',
+    req.validatorNote || '',
   ]);
-  return { ok: true, spreadsheetName: ss.getName(), serverTime: new Date().toISOString() };
+
+  var newVersion = bumpDbVersion_();
+
+  return {
+    ok: true,
+    spreadsheetName: ss.getName(),
+    version: newVersion,
+    serverTime: new Date().toISOString(),
+  };
 }
+
+// ============================================================================
+// HELPER UTILITAS
+// ============================================================================
 
 function buildDayHeaders_() {
   var arr = [];
@@ -409,8 +770,12 @@ function overwriteSheetRows_(sheet, rows) {
   if (!sheet) return;
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
-  if (lastRow > 1 && lastCol > 0) sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
-  if (rows.length > 0) sheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+  if (lastRow > 1 && lastCol > 0) {
+    sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
+  }
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+  }
 }
 
 function readTableObjects_(sheet) {
@@ -444,7 +809,9 @@ function formatIsoCell_(val) {
 }
 
 function jsonResponse_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 function seedDefaultShiftCodes_(sheet) {

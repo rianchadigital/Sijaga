@@ -40,7 +40,12 @@ interface ShiftSettingsViewProps {
   holidays: HolidayItem[];
   onUpdateHolidays: (next: HolidayItem[]) => void;
   spreadsheetDb: SpreadsheetDbConfig;
+  autoRefreshSeconds: number;
   onUpdateSpreadsheetDb: (next: SpreadsheetDbConfig) => void;
+  onSaveGlobalGasConfig: (
+    gasWebAppUrl: string,
+    gasApiToken: string
+  ) => Promise<{ savedOnServer: boolean; error?: string }>;
   onSyncSpreadsheetResult: (
     result: ImportedCsvResult,
     replaceEmployees: boolean,
@@ -49,8 +54,9 @@ interface ShiftSettingsViewProps {
   onGetDatabasePayload: () => GasDatabasePayload;
   onApplyGasPullData: (
     data: GasPullResponseData,
-    meta: { spreadsheetName?: string; summary: string }
+    meta: { spreadsheetName?: string; summary: string; version?: string }
   ) => void;
+  onRecordGasVersion: (version?: string) => void;
   onToast: (msg: string) => void;
   onOpenCsvImport: () => void;
   onExportJsonBackup: () => void;
@@ -96,10 +102,13 @@ export default function ShiftSettingsView({
   holidays,
   onUpdateHolidays,
   spreadsheetDb,
+  autoRefreshSeconds,
   onUpdateSpreadsheetDb,
+  onSaveGlobalGasConfig,
   onSyncSpreadsheetResult,
   onGetDatabasePayload,
   onApplyGasPullData,
+  onRecordGasVersion,
   onToast,
   onOpenCsvImport,
   onExportJsonBackup,
@@ -375,12 +384,15 @@ export default function ShiftSettingsView({
       {/* TAB 1: DATABASE SPREADSHEET */}
       {sectionTab === 'database' && (
         <div className="space-y-5">
-          {/* Google Apps Script (GAS / Code.gs) 2-Way Spreadsheet Database */}
+          {/* Google Apps Script (GAS / Code.gs) 2-Way Global Spreadsheet Database */}
           <GasDatabasePanel
             spreadsheetDb={spreadsheetDb}
+            autoRefreshSeconds={autoRefreshSeconds}
             onUpdateSpreadsheetDb={onUpdateSpreadsheetDb}
+            onSaveGlobalGasConfig={onSaveGlobalGasConfig}
             onGetDatabasePayload={onGetDatabasePayload}
             onApplyGasPullData={onApplyGasPullData}
+            onRecordGasVersion={onRecordGasVersion}
             onToast={onToast}
           />
 
@@ -622,7 +634,7 @@ export default function ShiftSettingsView({
                   Reset Data Awal Spreadsheet
                 </h2>
                 <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  Kembalikan seluruh data lokal ke kondisi awal 157 pegawai dari spreadsheet master PKM Kepulauan Seribu Selatan.
+                  Kembalikan seluruh data aplikasi ke kondisi awal 157 pegawai dari spreadsheet master PKM Kepulauan Seribu Selatan dan sinkronkan ke database Google Sheets.
                 </p>
               </div>
               <div className="mt-4">
@@ -637,7 +649,7 @@ export default function ShiftSettingsView({
                 ) : (
                   <div className="space-y-2">
                     <p className="text-xs text-rose-800 font-medium">
-                      Yakin reset semua data lokal?
+                      Yakin reset data ke kondisi awal?
                     </p>
                     <div className="flex items-center gap-2">
                       <button

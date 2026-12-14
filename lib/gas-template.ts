@@ -1,28 +1,34 @@
 /**
  * Google Apps Script (GAS) Code.gs generator & template for
- * PKM Kepulauan Seribu Selatan — Database Spreadsheet Jadwal Jam Kerja & Cuti
+ * SIJAGA — Sistem Informasi Jam Kerja dan Cuti Pegawai
+ * PKM Kepulauan Seribu Selatan — Database Spreadsheet Global (7 Sheet + Auto-Refresh 2 Detik)
  */
 
 export const GAS_CODE_GS = `/**
  * ============================================================================
- * SIJAGA — SISTEM INFORMASI JAM KERJA DAN CUTI PEGAWAI (DATABASE SPREADSHEET)
+ * SIJAGA — SISTEM INFORMASI JAM KERJA DAN CUTI PEGAWAI (DATABASE GLOBAL)
  * PUSKESMAS KEPULAUAN SERIBU SELATAN — DINAS KESEHATAN PROVINSI DKI JAKARTA
  * ============================================================================
  *
- * CARA INSTALASI (GOOGLE APPS SCRIPT / GAS):
- * 1. Buka Google Spreadsheet baru atau spreadsheet master Anda.
- * 2. Klik menu: Ekstensi (Extensions) > Apps Script.
- * 3. Hapus isi default Code.gs, lalu tempel (paste) seluruh kode ini.
- * 4. Simpan (Ctrl+S), pilih fungsi "setupDatabase" di toolbar atas, lalu klik "Jalankan (Run)".
- *    -> Ini akan otomatis membuat 6 sheet database terstruktur beserta format header-nya.
- * 5. (Opsional Keamanan) Untuk mengaktifkan API Token, jalankan fungsi "setApiTokenDemo"
- *    atau tambahkan properti "API_TOKEN" di Project Settings > Script Properties.
- * 6. Klik "Terapkan (Deploy)" > "Deployment baru (New deployment)":
+ * FITUR DATABASE GLOBAL & AUTO-REFRESH 2 DETIK:
+ * - Seluruh data (Pegawai, Jadwal, Permohonan Cuti, Kode Shift, Libur Nasional,
+ *   Pengaturan Cuti, dan Akun Admin/PIC) tersimpan terpusat di Google Sheets.
+ * - Menggunakan DB_VERSION ringan di ScriptProperties sehingga polling 2 detik
+ *   dari banyak browser berlangsung sangat cepat tanpa membebani Spreadsheet.
+ * - Edit langsung di Google Sheets juga otomatis terdeteksi melalui trigger onEdit().
+ *
+ * CARA INSTALASI / UPDATE (GOOGLE APPS SCRIPT / GAS):
+ * 1. Buka Google Spreadsheet master Anda -> Ekstensi (Extensions) > Apps Script.
+ * 2. Hapus isi Code.gs lama, lalu tempel (paste) seluruh kode ini dan Simpan (Ctrl+S).
+ * 3. Pilih fungsi "setupDatabase" di toolbar atas, lalu klik "Jalankan (Run)".
+ *    -> Otomatis membuat/memperbarui 7 sheet database (termasuk DB_ADMIN).
+ * 4. Klik "Terapkan (Deploy)" > "Deployment baru (New deployment)"
+ *    (atau "Kelola deployment" > ikon pensil > Versi: "Versi baru" agar URL /exec tetap sama):
  *    - Jenis: Aplikasi Web (Web app)
  *    - Jalankan sebagai (Execute as): Saya (Me)
  *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)
- * 7. Salin URL Aplikasi Web (berakhiran /exec) lalu tempel ke aplikasi
- *    di menu: Pengaturan & Database > Database Spreadsheet (Google Apps Script).
+ * 5. Salin URL Aplikasi Web (/exec) lalu simpan secara GLOBAL di menu SIJAGA:
+ *    Pengaturan & Database > Database Spreadsheet > Simpan Global (Semua Browser).
  */
 
 var SHEET_NAMES = {
@@ -32,10 +38,12 @@ var SHEET_NAMES = {
   KODE_SHIFT: 'DB_KODE_SHIFT',
   LIBUR: 'DB_LIBUR_NASIONAL',
   PENGATURAN: 'DB_PENGATURAN',
+  ADMIN: 'DB_ADMIN',
 };
 
 var HEADER_BG = '#0F766E';
 var HEADER_FG = '#FFFFFF';
+var DB_VERSION_KEY = 'SIJAGA_DB_VERSION';
 
 /**
  * Menambahkan menu kustom di Google Sheets agar admin bisa menjalankan
@@ -45,8 +53,9 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('SIJAGA Database')
-      .addItem('1. Setup / Buat Struktur Database', 'setupDatabase')
+      .addItem('1. Setup / Perbarui 7 Sheet Database', 'setupDatabase')
       .addItem('2. Cek Status Database', 'showDatabaseStatusAlert')
+      .addItem('3. Paksa Sinkronisasi Semua Browser', 'forceBumpVersionMenu')
       .addToUi();
   } catch (err) {
     // Abaikan jika dijalankan di luar konteks UI Spreadsheet
@@ -54,8 +63,29 @@ function onOpen() {
 }
 
 /**
+ * Deteksi otomatis jika admin mengedit sel langsung di Google Sheets
+ * sehingga semua browser SIJAGA langsung menarik pembaruan dalam 2 detik.
+ */
+function onEdit() {
+  try {
+    bumpDbVersion_();
+  } catch (err) {
+    // Abaikan jika gagal memperbarui properti
+  }
+}
+
+function forceBumpVersionMenu() {
+  var v = bumpDbVersion_();
+  SpreadsheetApp.getUi().alert(
+    'Sinkronisasi Dipicu',
+    'Versi database diperbarui ke ' + v + '. Semua browser SIJAGA akan memuat ulang data terbaru dalam 2 detik.',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+/**
  * FUNGSI UTAMA SETUP DATABASE:
- * Membuat 6 sheet database lengkap dengan kolom header, freeze row,
+ * Membuat 7 sheet database lengkap dengan kolom header, freeze row,
  * lebar kolom, serta data bawaan Kode Shift & Libur Nasional jika masih kosong.
  */
 function setupDatabase() {
@@ -136,6 +166,11 @@ function setupDatabase() {
       headers: ['key', 'valueJson', 'updatedAt'],
       widths: [180, 420, 180],
     },
+    {
+      name: SHEET_NAMES.ADMIN,
+      headers: ['id', 'username', 'displayName', 'roleTitle', 'passwordHash'],
+      widths: [140, 140, 220, 200, 340],
+    },
   ];
 
   var created = [];
@@ -153,7 +188,6 @@ function setupDatabase() {
       existing.push(def.name);
     }
 
-    // Pastikan baris header selalu sesuai
     var headerRange = sheet.getRange(1, 1, 1, def.headers.length);
     headerRange.setValues([def.headers]);
     headerRange.setBackground(HEADER_BG);
@@ -190,13 +224,16 @@ function setupDatabase() {
     }
   }
 
+  var version = bumpDbVersion_();
+
   return {
     ok: true,
-    message: 'Setup database selesai.',
+    message: 'Setup 7 sheet database selesai.',
     spreadsheetId: ss.getId(),
     spreadsheetName: ss.getName(),
     createdSheets: created,
     existingSheets: existing,
+    version: version,
     serverTime: new Date().toISOString(),
   };
 }
@@ -208,6 +245,7 @@ function showDatabaseStatusAlert() {
     var sh = ss.getSheetByName(name);
     return name + ': ' + (sh ? Math.max(0, sh.getLastRow() - 1) + ' baris' : 'BELUM ADA');
   });
+  names.push('DB_VERSION: ' + getDbVersion_());
   SpreadsheetApp.getUi().alert(
     'Status Database SIJAGA',
     names.join('\\n'),
@@ -217,8 +255,9 @@ function showDatabaseStatusAlert() {
 
 /**
  * ENDPOINT HTTP GET:
- * - ?action=ping     -> cek koneksi & daftar sheet
- * - ?action=pullAll  -> tarik seluruh data database ke aplikasi web
+ * - ?action=ping                         -> cek koneksi & daftar sheet
+ * - ?action=pullAll                      -> tarik seluruh data database ke aplikasi web
+ * - ?action=pullIfChanged&lastVersion=.. -> cek versi ringan untuk auto-refresh 2 detik
  */
 function doGet(e) {
   try {
@@ -235,6 +274,9 @@ function doGet(e) {
     if (action === 'pullAll') {
       return jsonResponse_(pullAllDatabase_());
     }
+    if (action === 'pullIfChanged') {
+      return jsonResponse_(pullIfChanged_(params.lastVersion || ''));
+    }
     return jsonResponse_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: String(err) });
@@ -243,12 +285,15 @@ function doGet(e) {
 
 /**
  * ENDPOINT HTTP POST:
- * Body JSON: { action: 'ping'|'setup'|'pullAll'|'pushAll'|'submitLeaveRequest', token?: string, payload?: object }
+ * Body JSON:
+ *   { action: 'ping'|'setup'|'pullAll'|'pullIfChanged'|'pushAll'|'submitLeaveRequest', token?: string, payload?: object }
+ *
+ * Read actions ('ping', 'pullAll', 'pullIfChanged') berjalan tanpa LockService
+ * agar polling auto-refresh 2 detik dari banyak browser tetap cepat dan bebas antrean.
  */
 function doPost(e) {
-  var lock = LockService.getScriptLock();
+  var lock = null;
   try {
-    lock.waitLock(15000);
     var bodyText = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var body = JSON.parse(bodyText);
 
@@ -259,14 +304,24 @@ function doPost(e) {
 
     var action = body.action || 'ping';
 
+    // Read-only actions (lock-free & fast)
+    if (action === 'pullIfChanged') {
+      var lastVer = body.payload && body.payload.lastVersion ? String(body.payload.lastVersion) : '';
+      return jsonResponse_(pullIfChanged_(lastVer));
+    }
     if (action === 'ping') {
       return jsonResponse_(getStatusPayload_());
     }
-    if (action === 'setup') {
-      return jsonResponse_(setupDatabase());
-    }
     if (action === 'pullAll') {
       return jsonResponse_(pullAllDatabase_());
+    }
+
+    // Write actions (serialized safely via ScriptLock)
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+
+    if (action === 'setup') {
+      return jsonResponse_(setupDatabase());
     }
     if (action === 'pushAll') {
       return jsonResponse_(pushAllDatabase_(body.payload || {}));
@@ -279,12 +334,50 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse_({ ok: false, error: String(err) });
   } finally {
-    try {
-      lock.releaseLock();
-    } catch (e2) {
-      // Abaikan jika lock tidak aktif
+    if (lock) {
+      try {
+        lock.releaseLock();
+      } catch (e2) {
+        // Abaikan jika lock tidak aktif
+      }
     }
   }
+}
+
+// ============================================================================
+// VERSI DATABASE & POLLING CEPAT 2 DETIK
+// ============================================================================
+
+function getDbVersion_() {
+  var props = PropertiesService.getScriptProperties();
+  var ver = props.getProperty(DB_VERSION_KEY);
+  if (!ver) {
+    ver = String(Date.now());
+    props.setProperty(DB_VERSION_KEY, ver);
+  }
+  return ver;
+}
+
+function bumpDbVersion_() {
+  var ver = String(Date.now());
+  PropertiesService.getScriptProperties().setProperty(DB_VERSION_KEY, ver);
+  return ver;
+}
+
+function pullIfChanged_(lastVersion) {
+  var currentVersion = getDbVersion_();
+  if (lastVersion && String(lastVersion) === String(currentVersion)) {
+    return {
+      ok: true,
+      changed: false,
+      version: currentVersion,
+      serverTime: new Date().toISOString(),
+    };
+  }
+  var full = pullAllDatabase_();
+  full.changed = true;
+  full.version = currentVersion;
+  return full;
 }
 
 // ============================================================================
@@ -317,6 +410,7 @@ function getStatusPayload_() {
     spreadsheetName: ss.getName(),
     spreadsheetUrl: ss.getUrl(),
     sheets: sheetInfo,
+    version: getDbVersion_(),
     serverTime: new Date().toISOString(),
   };
 }
@@ -423,9 +517,21 @@ function pullAllDatabase_() {
     }
   }
 
+  // Baca akun Admin/PIC global (DB_ADMIN)
+  var adminAccounts = readTableObjects_(ss.getSheetByName(SHEET_NAMES.ADMIN)).map(function (r) {
+    return {
+      id: String(r.id || ''),
+      username: String(r.username || ''),
+      displayName: String(r.displayName || ''),
+      roleTitle: String(r.roleTitle || 'PIC Kepegawaian'),
+      passwordHash: String(r.passwordHash || ''),
+    };
+  }).filter(function (a) { return a.id && a.username && a.passwordHash; });
+
   return {
     ok: true,
     spreadsheetName: ss.getName(),
+    version: getDbVersion_(),
     serverTime: new Date().toISOString(),
     data: {
       employees: employees,
@@ -435,14 +541,18 @@ function pullAllDatabase_() {
       holidays: holidays,
       leaveQuotas: leaveQuotas,
       leaveSettings: leaveSettings,
+      adminAccounts: adminAccounts,
     },
   };
 }
 
 function pushAllDatabase_(payload) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  // Pastikan semua sheet sudah dibuat
-  if (!ss.getSheetByName(SHEET_NAMES.PEGAWAI) || !ss.getSheetByName(SHEET_NAMES.JADWAL)) {
+  if (
+    !ss.getSheetByName(SHEET_NAMES.PEGAWAI) ||
+    !ss.getSheetByName(SHEET_NAMES.JADWAL) ||
+    !ss.getSheetByName(SHEET_NAMES.ADMIN)
+  ) {
     setupDatabase();
   }
 
@@ -451,6 +561,7 @@ function pushAllDatabase_(payload) {
   var leaveRequests = Array.isArray(payload.leaveRequests) ? payload.leaveRequests : [];
   var shiftCodes = Array.isArray(payload.shiftCodes) ? payload.shiftCodes : [];
   var holidays = Array.isArray(payload.holidays) ? payload.holidays : [];
+  var adminAccounts = Array.isArray(payload.adminAccounts) ? payload.adminAccounts : [];
 
   // 1. Tulis DB_PEGAWAI
   if (employees.length > 0) {
@@ -561,9 +672,26 @@ function pushAllDatabase_(payload) {
   ];
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PENGATURAN), settingRows);
 
+  // 7. Tulis DB_ADMIN (global admin/PIC accounts)
+  if (adminAccounts.length > 0) {
+    var adminRows = adminAccounts.map(function (a) {
+      return [
+        a.id || '',
+        a.username || '',
+        a.displayName || '',
+        a.roleTitle || 'PIC Kepegawaian',
+        a.passwordHash || '',
+      ];
+    });
+    overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.ADMIN), adminRows);
+  }
+
+  var newVersion = bumpDbVersion_();
+
   return {
     ok: true,
     spreadsheetName: ss.getName(),
+    version: newVersion,
     serverTime: nowIso,
     summary: {
       employees: employees.length,
@@ -572,6 +700,7 @@ function pushAllDatabase_(payload) {
       leaveRequests: leaveRequests.length,
       shiftCodes: shiftCodes.length,
       holidays: holidays.length,
+      adminAccounts: adminAccounts.length,
     },
   };
 }
@@ -583,8 +712,25 @@ function appendLeaveRequest_(req) {
     setupDatabase();
     sheet = ss.getSheetByName(SHEET_NAMES.CUTI);
   }
+
+  var reqId = String(req.id || ('lr-' + Date.now()));
+
+  // Hindari duplikasi ID jika permintaan dikirim ulang
+  var existingRows = readTableObjects_(sheet);
+  for (var i = 0; i < existingRows.length; i++) {
+    if (String(existingRows[i].id || '') === reqId) {
+      return {
+        ok: true,
+        duplicate: true,
+        spreadsheetName: ss.getName(),
+        version: getDbVersion_(),
+        serverTime: new Date().toISOString(),
+      };
+    }
+  }
+
   sheet.appendRow([
-    req.id || ('lr-' + Date.now()),
+    reqId,
     req.employeeId || '',
     req.employeeName || '',
     "'" + String(req.employeeNip || ''),
@@ -605,9 +751,13 @@ function appendLeaveRequest_(req) {
     req.validatedAt || '',
     req.validatorNote || '',
   ]);
+
+  var newVersion = bumpDbVersion_();
+
   return {
     ok: true,
     spreadsheetName: ss.getName(),
+    version: newVersion,
     serverTime: new Date().toISOString(),
   };
 }

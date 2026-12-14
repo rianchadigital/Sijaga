@@ -9,6 +9,7 @@ const ALLOWED_ACTIONS = new Set([
   'ping',
   'setup',
   'pullAll',
+  'pullIfChanged',
   'pushAll',
   'submitLeaveRequest',
 ]);

@@ -13,11 +13,14 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileJson,
+  Globe,
   Play,
   RefreshCw,
   Wrench,
 } from 'lucide-react';
 import {
+  AdminAccount,
   Employee,
   HolidayItem,
   LeaveQuotaMap,
@@ -28,7 +31,7 @@ import {
   SpreadsheetDbConfig,
 } from '@/lib/types';
 import { GAS_CODE_GS } from '@/lib/gas-template';
-import { callGasEndpoint } from '@/lib/gas-client';
+import { callGasEndpoint, isValidGasWebAppUrl } from '@/lib/gas-client';
 
 export interface GasDatabasePayload {
   employees: Employee[];
@@ -38,6 +41,7 @@ export interface GasDatabasePayload {
   holidays: HolidayItem[];
   leaveQuotas: LeaveQuotaMap;
   leaveSettings: LeaveSettings;
+  adminAccounts: AdminAccount[];
 }
 
 export interface GasPullResponseData {
@@ -48,26 +52,36 @@ export interface GasPullResponseData {
   holidays?: HolidayItem[];
   leaveQuotas?: LeaveQuotaMap;
   leaveSettings?: Partial<LeaveSettings> | null;
+  adminAccounts?: AdminAccount[];
 }
 
 interface GasDatabasePanelProps {
   spreadsheetDb: SpreadsheetDbConfig;
+  autoRefreshSeconds: number;
   onUpdateSpreadsheetDb: (next: SpreadsheetDbConfig) => void;
+  onSaveGlobalGasConfig: (
+    gasWebAppUrl: string,
+    gasApiToken: string
+  ) => Promise<{ savedOnServer: boolean; error?: string }>;
   onGetDatabasePayload: () => GasDatabasePayload;
   onApplyGasPullData: (
     data: GasPullResponseData,
-    meta: { spreadsheetName?: string; summary: string }
+    meta: { spreadsheetName?: string; summary: string; version?: string }
   ) => void;
+  onRecordGasVersion: (version?: string) => void;
   onToast: (msg: string) => void;
 }
 
-type GasActionState = null | 'ping' | 'setup' | 'push' | 'pull';
+type GasActionState = null | 'save' | 'ping' | 'setup' | 'push' | 'pull';
 
 export default function GasDatabasePanel({
   spreadsheetDb,
+  autoRefreshSeconds,
   onUpdateSpreadsheetDb,
+  onSaveGlobalGasConfig,
   onGetDatabasePayload,
   onApplyGasPullData,
+  onRecordGasVersion,
   onToast,
 }: GasDatabasePanelProps) {
   const [urlDraft, setUrlDraft] = React.useState<string | null>(null);
@@ -77,6 +91,8 @@ export default function GasDatabasePanel({
   const [copiedCode, setCopiedCode] = React.useState(false);
   const [busyAction, setBusyAction] = React.useState<GasActionState>(null);
   const [statusError, setStatusError] = React.useState<string | null>(null);
+  const [needsStaticConfigUpload, setNeedsStaticConfigUpload] =
+    React.useState(false);
   const [statusInfo, setStatusInfo] = React.useState<{
     title: string;
     detail: string;
@@ -85,18 +101,92 @@ export default function GasDatabasePanel({
 
   const effectiveGasUrl = urlDraft ?? spreadsheetDb.gasWebAppUrl ?? '';
   const effectiveToken = tokenDraft ?? spreadsheetDb.gasApiToken ?? '';
-  const autoSyncLeave = Boolean(spreadsheetDb.gasAutoSyncLeave);
 
-  const handleSaveGasConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    onUpdateSpreadsheetDb({
-      ...spreadsheetDb,
-      gasWebAppUrl: effectiveGasUrl.trim(),
-      gasApiToken: effectiveToken.trim(),
+  const handleDownloadGlobalConfigJson = (targetUrl?: string) => {
+    const cleanUrl = (targetUrl ?? effectiveGasUrl).trim();
+    if (!cleanUrl || !isValidGasWebAppUrl(cleanUrl)) {
+      setStatusError(
+        'Masukkan URL Web App Google Apps Script yang valid terlebih dahulu (https://script.google.com/macros/s/.../exec).'
+      );
+      return;
+    }
+    const content = `${JSON.stringify(
+      {
+        gasWebAppUrl: cleanUrl,
+        autoRefreshSeconds: Math.max(2, autoRefreshSeconds || 2),
+      },
+      null,
+      2
+    )}\n`;
+    const blob = new Blob([content], {
+      type: 'application/json;charset=utf-8',
     });
-    setUrlDraft(null);
-    setTokenDraft(null);
-    onToast('Konfigurasi Google Apps Script berhasil disimpan.');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sijaga-config.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    onToast(
+      'File sijaga-config.json diunduh. Unggah ke folder public_html Hostinger atau public/ di GitHub agar aktif di semua browser.'
+    );
+  };
+
+  const handleSaveGasConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = effectiveGasUrl.trim();
+    if (cleanUrl && !isValidGasWebAppUrl(cleanUrl)) {
+      setStatusError(
+        'URL tidak valid. Harus berupa tautan HTTPS Google Apps Script (https://script.google.com/macros/s/.../exec).'
+      );
+      return;
+    }
+
+    setBusyAction('save');
+    setStatusError(null);
+    setStatusInfo(null);
+    setNeedsStaticConfigUpload(false);
+
+    try {
+      const result = await onSaveGlobalGasConfig(
+        cleanUrl,
+        effectiveToken.trim()
+      );
+      setUrlDraft(null);
+      setTokenDraft(null);
+
+      if (result.error) {
+        setStatusError(result.error);
+        return;
+      }
+
+      if (!cleanUrl) {
+        setStatusInfo({
+          title: 'Koneksi Database Global Dikosongkan',
+          detail:
+            'URL Google Apps Script telah dihapus dari konfigurasi global.',
+        });
+        return;
+      }
+
+      if (result.savedOnServer) {
+        setStatusInfo({
+          title: 'Database GAS Tersimpan Global untuk Semua Browser',
+          detail: `Semua pengguna di komputer maupun HP kini otomatis terhubung ke database Google Sheets ini dengan auto-refresh setiap ${autoRefreshSeconds} detik tanpa penyimpanan lokal browser.`,
+        });
+      } else {
+        setNeedsStaticConfigUpload(true);
+        setStatusInfo({
+          title: 'Koneksi GAS Aktif — Selesaikan 1 Langkah untuk Hostinger Statis',
+          detail:
+            'Karena aplikasi berjalan di hosting statis (tanpa server Node.js), klik tombol "Unduh sijaga-config.json" di bawah lalu unggah ke folder public_html Hostinger (atau simpan di GitHub) agar semua browser otomatis terhubung.',
+        });
+      }
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const invokeGas = async (
@@ -146,8 +236,7 @@ export default function GasDatabasePanel({
 
       setStatusInfo({
         title: `Terhubung ke Spreadsheet: ${ssName}`,
-        detail:
-          'Koneksi Google Apps Script aktif. Anda dapat menjalankan setupDatabase(), Push, atau Pull data.',
+        detail: `Koneksi Google Apps Script aktif. Auto-refresh setiap ${autoRefreshSeconds} detik siap digunakan secara global.`,
         sheets,
       });
       onToast(`Koneksi GAS berhasil (${ssName}).`);
@@ -178,6 +267,10 @@ export default function GasDatabasePanel({
         ? (data.existingSheets as string[])
         : [];
 
+      if (typeof data.version === 'string') {
+        onRecordGasVersion(data.version);
+      }
+
       onUpdateSpreadsheetDb({
         ...spreadsheetDb,
         gasWebAppUrl: effectiveGasUrl.trim(),
@@ -192,9 +285,9 @@ export default function GasDatabasePanel({
         detail:
           created.length > 0
             ? `Sheet baru dibuat: ${created.join(', ')}.${existing.length > 0 ? ` Sheet sudah tersedia: ${existing.join(', ')}.` : ''}`
-            : `Seluruh 6 sheet database sudah tersedia dan header telah diverifikasi (${existing.join(', ')}).`,
+            : `Seluruh 7 sheet database sudah tersedia dan header telah diverifikasi (${existing.join(', ')}).`,
       });
-      onToast('Struktur 6 sheet database berhasil disiapkan melalui setupDatabase().');
+      onToast('Struktur 7 sheet database berhasil disiapkan melalui setupDatabase().');
     } catch (err) {
       setStatusError(
         err instanceof Error ? err.message : 'Gagal menjalankan setupDatabase().'
@@ -219,6 +312,10 @@ export default function GasDatabasePanel({
       const summaryObj = (data.summary || {}) as Record<string, number>;
       const summaryText = `Push ke GAS: ${summaryObj.employees ?? payload.employees.length} pegawai, ${summaryObj.scheduleRows ?? 0} baris jadwal (${summaryObj.months ?? 0} bulan), ${summaryObj.leaveRequests ?? payload.leaveRequests.length} permohonan cuti`;
 
+      if (typeof data.version === 'string') {
+        onRecordGasVersion(data.version);
+      }
+
       onUpdateSpreadsheetDb({
         ...spreadsheetDb,
         gasWebAppUrl: effectiveGasUrl.trim(),
@@ -230,7 +327,7 @@ export default function GasDatabasePanel({
 
       setStatusInfo({
         title: `Data Berhasil Dikirim ke "${ssName}"`,
-        detail: summaryText,
+        detail: `${summaryText}. Semua browser lain akan memperbarui tampilan otomatis dalam ${autoRefreshSeconds} detik.`,
       });
       onToast('Seluruh database berhasil dikirim ke Google Sheets via GAS.');
     } catch (err) {
@@ -270,6 +367,7 @@ export default function GasDatabasePanel({
       onApplyGasPullData(pulled, {
         spreadsheetName: ssName,
         summary: summaryText,
+        version: typeof data.version === 'string' ? data.version : undefined,
       });
 
       setStatusInfo({
@@ -289,7 +387,7 @@ export default function GasDatabasePanel({
     try {
       await navigator.clipboard.writeText(GAS_CODE_GS);
       setCopiedCode(true);
-      onToast('Kode Code.gs disalin ke clipboard.');
+      onToast('Kode Code.gs terbaru disalin ke clipboard.');
       setTimeout(() => setCopiedCode(false), 2200);
     } catch {
       onToast('Gagal menyalin otomatis. Gunakan tombol Unduh Code.gs.');
@@ -308,7 +406,7 @@ export default function GasDatabasePanel({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    onToast('File Code.gs berhasil diunduh.');
+    onToast('File Code.gs terbaru berhasil diunduh.');
   };
 
   return (
@@ -319,13 +417,13 @@ export default function GasDatabasePanel({
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-teal-700 shrink-0" />
             <h2 className="font-display text-sm font-semibold text-slate-900">
-              Database Spreadsheet via Google Apps Script (GAS / Code.gs)
+              Database Global Google Apps Script (Semua Browser · Auto-Refresh{' '}
+              {autoRefreshSeconds} Detik)
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-            Jadikan Google Spreadsheet sebagai database 2-arah (baca &amp; tulis) untuk master pegawai, jadwal bulanan/tahunan, permohonan cuti, kode shift, dan libur nasional menggunakan script{' '}
-            <code className="font-mono text-slate-800">Code.gs</code> dan fungsi{' '}
-            <code className="font-mono text-teal-800">setupDatabase()</code>.
+            Seluruh data pegawai, jadwal, permohonan cuti, kode shift, libur nasional, dan akun Admin/PIC disimpan terpusat di Google Sheets (tanpa penyimpanan lokal browser). Setiap perubahan otomatis tersinkron ke seluruh browser setiap{' '}
+            <strong className="text-slate-700">{autoRefreshSeconds} detik</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -358,7 +456,7 @@ export default function GasDatabasePanel({
       </div>
 
       <div className="p-5 space-y-5">
-        {/* GAS Connection Form */}
+        {/* Global GAS Connection Form */}
         <form onSubmit={handleSaveGasConfig} className="space-y-3 text-xs">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
             <div className="md:col-span-8">
@@ -366,7 +464,7 @@ export default function GasDatabasePanel({
                 htmlFor="gas-webapp-url"
                 className="block font-medium text-slate-700 mb-1"
               >
-                URL Web App Google Apps Script (berakhiran /exec)
+                URL Web App Google Apps Script Global (berakhiran /exec)
               </label>
               <input
                 id="gas-webapp-url"
@@ -383,7 +481,7 @@ export default function GasDatabasePanel({
                 htmlFor="gas-api-token"
                 className="block font-medium text-slate-700 mb-1"
               >
-                API Token (Opsional, sesuai Script Properties)
+                API Token (Opsional, tidak disimpan di browser)
               </label>
               <div className="relative">
                 <input
@@ -411,32 +509,37 @@ export default function GasDatabasePanel({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoSyncLeave}
-                onChange={(e) =>
-                  onUpdateSpreadsheetDb({
-                    ...spreadsheetDb,
-                    gasAutoSyncLeave: e.target.checked,
-                  })
-                }
-                className="accent-teal-700"
-              />
-              <span>
-                Otomatis kirim permohonan cuti pegawai baru ke sheet{' '}
-                <code className="font-mono text-slate-800">
-                  DB_PERMOHONAN_CUTI
-                </code>
-              </span>
-            </label>
+            <div className="text-[11px] text-slate-600">
+              Sinkronisasi 2-arah otomatis aktif (pengajuan cuti, validasi, jadwal, &amp; auto-refresh setiap{' '}
+              <strong className="text-teal-800">{autoRefreshSeconds} detik</strong>
+              ). Data tidak disimpan di lokal browser.
+            </div>
 
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
-            >
-              <span>Simpan Koneksi GAS</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {effectiveGasUrl.trim() && isValidGasWebAppUrl(effectiveGasUrl) && (
+                <button
+                  type="button"
+                  onClick={() => handleDownloadGlobalConfigJson()}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 whitespace-nowrap"
+                >
+                  <FileJson className="w-3.5 h-3.5 text-teal-700" />
+                  <span>Unduh sijaga-config.json</span>
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={busyAction !== null}
+                className="inline-flex items-center gap-1.5 h-9 px-4 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span>
+                  {busyAction === 'save'
+                    ? 'Menyimpan Global...'
+                    : 'Simpan Global (Semua Browser)'}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
 
@@ -472,13 +575,13 @@ export default function GasDatabasePanel({
             type="button"
             disabled={busyAction !== null || !effectiveGasUrl.trim()}
             onClick={handlePushAll}
-            className="inline-flex items-center gap-1.5 h-9 px-4 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-9 px-4 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
           >
             <CloudUpload className="w-3.5 h-3.5" />
             <span>
               {busyAction === 'push'
                 ? 'Mengirim ke Sheets...'
-                : 'Kirim Database (Push)'}
+                : 'Kirim Semua Data (Push)'}
             </span>
           </button>
 
@@ -492,7 +595,7 @@ export default function GasDatabasePanel({
             <span>
               {busyAction === 'pull'
                 ? 'Menarik dari Sheets...'
-                : 'Tarik Database (Pull)'}
+                : 'Tarik Data Terbaru (Pull)'}
             </span>
           </button>
         </div>
@@ -521,11 +624,39 @@ export default function GasDatabasePanel({
         )}
 
         {statusInfo && (
-          <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-lg space-y-2 text-xs">
+          <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-lg space-y-2.5 text-xs">
             <div className="font-semibold text-teal-900">{statusInfo.title}</div>
-            <div className="text-teal-800">{statusInfo.detail}</div>
+            <div className="text-teal-800 leading-relaxed">{statusInfo.detail}</div>
+
+            {needsStaticConfigUpload && (
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadGlobalConfigJson()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800"
+                >
+                  <FileJson className="w-3.5 h-3.5" />
+                  <span>Unduh sijaga-config.json Sekarang</span>
+                </button>
+                <div className="text-[11px] text-slate-700 bg-white border border-teal-200 rounded-lg p-3 space-y-1">
+                  <div>
+                    <strong>Cara 1 (Langsung di Hostinger):</strong> Masuk ke{' '}
+                    <strong>Hostinger → File Manager → public_html</strong>, lalu unggah file{' '}
+                    <code className="font-mono text-teal-800">sijaga-config.json</code> (timpa yang lama). Semua browser langsung terhubung otomatis!
+                  </div>
+                  <div>
+                    <strong>Cara 2 (Permanen via GitHub):</strong> Buka GitHub →{' '}
+                    <strong>Settings → Secrets and variables → Actions → Variables</strong> → tambah variabel{' '}
+                    <code className="font-mono text-teal-800">NEXT_PUBLIC_GAS_WEB_APP_URL</code> berisi URL{' '}
+                    <code className="font-mono">/exec</code> di atas (atau ganti isi file{' '}
+                    <code className="font-mono">public/sijaga-config.json</code> di repositori).
+                  </div>
+                </div>
+              </div>
+            )}
+
             {statusInfo.sheets && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 pt-2">
                 {Object.entries(statusInfo.sheets).map(([sheetName, rows]) => (
                   <div
                     key={sheetName}
@@ -548,7 +679,7 @@ export default function GasDatabasePanel({
           </div>
         )}
 
-        {/* 6-Sheet Architecture & Code.gs Viewer */}
+        {/* 7-Sheet Architecture & Code.gs Viewer */}
         <div className="border border-slate-200 rounded-xl overflow-hidden">
           <button
             type="button"
@@ -558,7 +689,7 @@ export default function GasDatabasePanel({
             <div className="flex items-center gap-2">
               <Code2 className="w-4 h-4 text-teal-700" />
               <span className="font-display text-xs font-semibold text-slate-900">
-                Script Code.gs &amp; Panduan setupDatabase() (6 Sheet Database Otomatis)
+                Script Code.gs Terbaru &amp; Panduan setupDatabase() (7 Sheet + Auto-Refresh 2 Detik)
               </span>
             </div>
             {showCodeViewer ? (
@@ -592,8 +723,7 @@ export default function GasDatabasePanel({
                     Tempel Code.gs &amp; Setup
                   </div>
                   <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                    Tempel kode <code className="font-mono">Code.gs</code>, simpan, lalu klik{' '}
-                    <strong>Jalankan</strong> pada fungsi{' '}
+                    Tempel kode <code className="font-mono">Code.gs</code> terbaru, simpan, lalu jalankan{' '}
                     <code className="font-mono text-teal-800">setupDatabase</code>.
                   </p>
                 </div>
@@ -602,10 +732,10 @@ export default function GasDatabasePanel({
                     LANGKAH 3
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    Deploy Web App
+                    Deploy Versi Baru
                   </div>
                   <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                    Klik <strong>Terapkan</strong> → <strong>Deployment baru</strong> → jenis{' '}
+                    Klik <strong>Terapkan</strong> → <strong>Deployment baru</strong> (atau Kelola → Versi baru), jenis{' '}
                     <strong>Aplikasi Web</strong>, akses: <strong>Siapa saja</strong>.
                   </p>
                 </div>
@@ -614,17 +744,17 @@ export default function GasDatabasePanel({
                     LANGKAH 4
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    Hubungkan &amp; Push
+                    Simpan Global &amp; Push
                   </div>
                   <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
                     Tempel URL <code className="font-mono">/exec</code> di atas, klik{' '}
-                    <strong>Uji Koneksi</strong> lalu <strong>Kirim Database (Push)</strong>.
+                    <strong>Simpan Global</strong> lalu <strong>Kirim Semua Data (Push)</strong>.
                   </p>
                 </div>
               </div>
 
-              {/* Schema list */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+              {/* Schema list (7 sheets) */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 text-[11px]">
                 {[
                   { name: 'DB_PEGAWAI', desc: 'Master 157 pegawai' },
                   { name: 'DB_JADWAL', desc: 'Jadwal d1–d31 / bulan' },
@@ -632,6 +762,7 @@ export default function GasDatabasePanel({
                   { name: 'DB_KODE_SHIFT', desc: '13 kode & jam kerja' },
                   { name: 'DB_LIBUR_NASIONAL', desc: 'Daftar libur nasional' },
                   { name: 'DB_PENGATURAN', desc: 'Jatah & aturan cuti' },
+                  { name: 'DB_ADMIN', desc: 'Akun Admin & PIC' },
                 ].map((tbl) => (
                   <div
                     key={tbl.name}
@@ -652,7 +783,7 @@ export default function GasDatabasePanel({
                 <div className="px-3.5 py-2 bg-slate-800 border-b border-slate-700 flex items-center justify-between text-[11px]">
                   <div className="flex items-center gap-2 font-mono text-slate-300">
                     <Play className="w-3 h-3 text-teal-400" />
-                    <span>Code.gs — setupDatabase() + doGet() + doPost()</span>
+                    <span>Code.gs — setupDatabase() + pullIfChanged() + onEdit()</span>
                   </div>
                   <button
                     type="button"

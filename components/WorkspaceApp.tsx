@@ -36,7 +36,11 @@ import {
 import { DEFAULT_LEAVE_SETTINGS, isLeaveCode } from '@/lib/leave-utils';
 import { computeWorkReport, exportWorkReportToCsv } from '@/lib/report-utils';
 import { getDefaultAdminAccounts } from '@/lib/auth-utils';
-import { callGasEndpoint } from '@/lib/gas-client';
+import {
+  callGasEndpoint,
+  loadGlobalGasConfig,
+  saveGlobalGasConfigToServer,
+} from '@/lib/gas-client';
 import Sidebar from './Sidebar';
 import TopHeader from './TopHeader';
 import FilterBar from './FilterBar';
@@ -57,26 +61,13 @@ import PdfExportModal from './PdfExportModal';
 import AdminLoginModal from './AdminLoginModal';
 import { PdfReportType } from '@/lib/pdf-export';
 
-const STORAGE_KEYS = {
-  employees: 'pkm_kss_employees_v1',
-  schedules: 'pkm_kss_schedules_v2',
-  shiftCodes: 'pkm_kss_shift_codes_v3',
-  holidays: 'pkm_kss_holidays_v1',
-  refUrl: 'pkm_kss_ref_url_v1',
-  leaveQuotas: 'pkm_kss_leave_quotas_v1',
-  leaveSettings: 'pkm_kss_leave_settings_v1',
-  leaveRequests: 'pkm_kss_leave_requests_v1',
-  adminAccounts: 'pkm_kss_admin_accounts_v1',
-  spreadsheetDb: 'pkm_kss_spreadsheet_db_v1',
-};
-
-const ADMIN_SESSION_KEY = 'pkm_kss_admin_session_v1';
-
 const DEFAULT_SPREADSHEET_DB: SpreadsheetDbConfig = {
   sheetUrl: '',
   sheetName: 'Jam Kerja',
   lastSyncedAt: undefined,
   lastSyncSummary: '',
+  gasWebAppUrl: '',
+  gasApiToken: '',
 };
 
 const DEFAULT_FILTERS: FilterState = {
@@ -141,9 +132,17 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     ),
   }));
   const [hydrated, setHydrated] = React.useState(false);
+  const [autoRefreshSeconds, setAutoRefreshSeconds] = React.useState(2);
   const [filters, setFilters] = React.useState<FilterState>(DEFAULT_FILTERS);
 
   const isAdmin = currentAdmin !== null;
+
+  // Synchronization refs (in-memory only — zero localStorage/sessionStorage)
+  const lastDbVersionRef = React.useRef<string>('');
+  const isPushingRef = React.useRef<boolean>(false);
+  const inFlightPushRef = React.useRef<boolean>(false);
+  const pendingPushRef = React.useRef<boolean>(false);
+  const pushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = React.useCallback((message: string) => {
@@ -152,87 +151,120 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
-  // Load persisted data, default admin accounts, session, and URL secret trigger once on mount
+  const applyRemoteGasData = React.useCallback(
+    (
+      pulled: GasPullResponseData,
+      meta?: {
+        spreadsheetName?: string;
+        summary?: string;
+        version?: string;
+        recordSyncMeta?: boolean;
+      }
+    ) => {
+      if (meta?.version) {
+        lastDbVersionRef.current = meta.version;
+      }
+      const hasEmp =
+        Array.isArray(pulled.employees) && pulled.employees.length > 0;
+      const hasSchedules =
+        Boolean(pulled.schedules) &&
+        typeof pulled.schedules === 'object' &&
+        Object.keys(pulled.schedules || {}).length > 0;
+      const hasRequests =
+        Array.isArray(pulled.leaveRequests) && pulled.leaveRequests.length > 0;
+
+      if (hasEmp) {
+        setEmployees(pulled.employees as Employee[]);
+      }
+      if (hasSchedules) {
+        setSchedules(pulled.schedules as ScheduleStore);
+      }
+      if (
+        Array.isArray(pulled.leaveRequests) &&
+        (hasRequests || hasEmp || hasSchedules)
+      ) {
+        setLeaveRequests(pulled.leaveRequests);
+      }
+      if (Array.isArray(pulled.shiftCodes) && pulled.shiftCodes.length > 0) {
+        setShiftCodes(pulled.shiftCodes);
+      }
+      if (Array.isArray(pulled.holidays) && pulled.holidays.length > 0) {
+        setHolidays(pulled.holidays);
+      }
+      if (pulled.leaveQuotas && typeof pulled.leaveQuotas === 'object') {
+        setLeaveQuotas(pulled.leaveQuotas);
+      }
+      if (pulled.leaveSettings && typeof pulled.leaveSettings === 'object') {
+        setLeaveSettings((prev) => ({
+          ...prev,
+          ...(pulled.leaveSettings as Partial<LeaveSettings>),
+        }));
+      }
+      if (
+        Array.isArray(pulled.adminAccounts) &&
+        pulled.adminAccounts.length > 0
+      ) {
+        setAdminAccounts(pulled.adminAccounts);
+      }
+
+      if (meta?.recordSyncMeta) {
+        setSpreadsheetDb((prev) => ({
+          ...prev,
+          gasSpreadsheetName: meta.spreadsheetName || prev.gasSpreadsheetName,
+          gasLastSyncedAt: new Date().toISOString(),
+          gasLastSyncSummary: meta.summary || prev.gasLastSyncSummary,
+        }));
+      } else if (meta?.spreadsheetName) {
+        setSpreadsheetDb((prev) =>
+          prev.gasSpreadsheetName === meta.spreadsheetName
+            ? prev
+            : { ...prev, gasSpreadsheetName: meta.spreadsheetName }
+        );
+      }
+    },
+    []
+  );
+
+  // Load default admin accounts, global GAS config (shared across all browsers),
+  // initial database pull from GAS, and secret URL trigger once on mount
   React.useEffect(() => {
     let active = true;
     Promise.resolve().then(async () => {
       if (!active) return;
       try {
-        const savedEmp = localStorage.getItem(STORAGE_KEYS.employees);
-        if (savedEmp) {
-          const parsed = JSON.parse(savedEmp) as Employee[];
-          if (Array.isArray(parsed) && parsed.length > 0) setEmployees(parsed);
-        }
-        const savedShifts = localStorage.getItem(STORAGE_KEYS.shiftCodes);
-        if (savedShifts) {
-          const parsed = JSON.parse(savedShifts) as ShiftCodeConfig[];
-          if (Array.isArray(parsed) && parsed.length > 0) setShiftCodes(parsed);
-        }
-        const savedHol = localStorage.getItem(STORAGE_KEYS.holidays);
-        if (savedHol) {
-          const parsed = JSON.parse(savedHol) as HolidayItem[];
-          if (Array.isArray(parsed)) setHolidays(parsed);
-        }
-        const savedSched = localStorage.getItem(STORAGE_KEYS.schedules);
-        if (savedSched) {
-          const parsed = JSON.parse(savedSched) as ScheduleStore;
-          if (parsed && typeof parsed === 'object') setSchedules(parsed);
-        }
-
-        const savedDb = localStorage.getItem(STORAGE_KEYS.spreadsheetDb);
-        if (savedDb) {
-          const parsed = JSON.parse(savedDb) as Partial<SpreadsheetDbConfig>;
-          if (parsed && typeof parsed === 'object') {
-            setSpreadsheetDb((prev) => ({ ...prev, ...parsed }));
-          }
-        } else {
-          const legacyUrl = localStorage.getItem(STORAGE_KEYS.refUrl);
-          if (legacyUrl) {
-            setSpreadsheetDb((prev) => ({ ...prev, sheetUrl: legacyUrl }));
-          }
-        }
-
-        const savedQuotas = localStorage.getItem(STORAGE_KEYS.leaveQuotas);
-        if (savedQuotas) {
-          const parsed = JSON.parse(savedQuotas) as LeaveQuotaMap;
-          if (parsed && typeof parsed === 'object') setLeaveQuotas(parsed);
-        }
-        const savedLeaveSettings = localStorage.getItem(
-          STORAGE_KEYS.leaveSettings
-        );
-        if (savedLeaveSettings) {
-          const parsed = JSON.parse(savedLeaveSettings) as Partial<LeaveSettings>;
-          if (parsed && typeof parsed === 'object') {
-            setLeaveSettings((prev) => ({ ...prev, ...parsed }));
-          }
-        }
-        const savedRequests = localStorage.getItem(STORAGE_KEYS.leaveRequests);
-        if (savedRequests) {
-          const parsed = JSON.parse(savedRequests) as LeaveRequest[];
-          if (Array.isArray(parsed)) setLeaveRequests(parsed);
-        }
-
-        let resolvedAccounts: AdminAccount[] = [];
-        const savedAccounts = localStorage.getItem(STORAGE_KEYS.adminAccounts);
-        if (savedAccounts) {
-          const parsed = JSON.parse(savedAccounts) as AdminAccount[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            resolvedAccounts = parsed;
-          }
-        }
-        if (resolvedAccounts.length === 0) {
-          resolvedAccounts = await getDefaultAdminAccounts();
-        }
+        const [defaults, globalConfig] = await Promise.all([
+          getDefaultAdminAccounts(),
+          loadGlobalGasConfig(),
+        ]);
         if (!active) return;
-        setAdminAccounts(resolvedAccounts);
 
-        const savedAdminId = sessionStorage.getItem(ADMIN_SESSION_KEY);
-        if (savedAdminId) {
-          const matchedAdmin = resolvedAccounts.find(
-            (acc) => acc.id === savedAdminId
-          );
-          if (matchedAdmin) {
-            setCurrentAdmin(matchedAdmin);
+        setAdminAccounts(defaults);
+        setAutoRefreshSeconds(globalConfig.autoRefreshSeconds || 2);
+
+        if (globalConfig.gasWebAppUrl) {
+          setSpreadsheetDb((prev) => ({
+            ...prev,
+            gasWebAppUrl: globalConfig.gasWebAppUrl,
+          }));
+
+          // Immediately pull latest global database state from GAS
+          try {
+            const res = await callGasEndpoint({
+              webAppUrl: globalConfig.gasWebAppUrl,
+              action: 'pullAll',
+            });
+            if (active && res && res.data && typeof res.data === 'object') {
+              applyRemoteGasData(res.data as GasPullResponseData, {
+                spreadsheetName:
+                  typeof res.spreadsheetName === 'string'
+                    ? res.spreadsheetName
+                    : undefined,
+                version:
+                  typeof res.version === 'string' ? res.version : undefined,
+              });
+            }
+          } catch {
+            // Continue gracefully with initial roster if GAS is temporarily unreachable
           }
         }
 
@@ -245,12 +277,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           url.searchParams.delete('portal');
           if (url.hash === '#admin') url.hash = '';
           window.history.replaceState({}, '', url.pathname + url.search);
-          if (!savedAdminId) {
-            setAdminLoginOpen(true);
-          }
+          setAdminLoginOpen(true);
         }
       } catch {
-        // Ignore corrupt storage and continue with clean defaults
         const defaults = await getDefaultAdminAccounts();
         if (active) setAdminAccounts(defaults);
       } finally {
@@ -260,7 +289,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyRemoteGasData]);
 
   // Secret keyboard shortcut: Ctrl + Shift + A (or Cmd + Shift + A) opens Admin/PIC Login
   React.useEffect(() => {
@@ -280,104 +309,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAdmin]);
 
-  // Persist changes back to localStorage after initial hydration
+  // Cleanup pending debounce timer on unmount
   React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.employees, JSON.stringify(employees));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [employees, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.schedules, JSON.stringify(schedules));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [schedules, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.shiftCodes, JSON.stringify(shiftCodes));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [shiftCodes, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.holidays, JSON.stringify(holidays));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [holidays, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.leaveQuotas,
-        JSON.stringify(leaveQuotas)
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [leaveQuotas, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.leaveSettings,
-        JSON.stringify(leaveSettings)
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [leaveSettings, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.leaveRequests,
-        JSON.stringify(leaveRequests)
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [leaveRequests, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated || adminAccounts.length === 0) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.adminAccounts,
-        JSON.stringify(adminAccounts)
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [adminAccounts, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      const { gasApiToken: _omittedToken, ...safeDbConfig } = spreadsheetDb;
-      void _omittedToken;
-      localStorage.setItem(
-        STORAGE_KEYS.spreadsheetDb,
-        JSON.stringify(safeDbConfig)
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [spreadsheetDb, hydrated]);
+    return () => {
+      if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const monthKey = getMonthKey(filters.year, filters.month);
 
@@ -395,6 +333,210 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       holidays
     );
   }, [schedules, monthKey, employees, filters.year, filters.month, holidays]);
+
+  // Keep latest state snapshot in ref for race-free write-through sync to GAS
+  const latestStateRef = React.useRef({
+    employees,
+    schedules,
+    monthKey,
+    currentMonthSchedule,
+    leaveRequests,
+    shiftCodes,
+    holidays,
+    leaveQuotas,
+    leaveSettings,
+    adminAccounts,
+    spreadsheetDb,
+  });
+
+  React.useEffect(() => {
+    latestStateRef.current = {
+      employees,
+      schedules,
+      monthKey,
+      currentMonthSchedule,
+      leaveRequests,
+      shiftCodes,
+      holidays,
+      leaveQuotas,
+      leaveSettings,
+      adminAccounts,
+      spreadsheetDb,
+    };
+  }, [
+    employees,
+    schedules,
+    monthKey,
+    currentMonthSchedule,
+    leaveRequests,
+    shiftCodes,
+    holidays,
+    leaveQuotas,
+    leaveSettings,
+    adminAccounts,
+    spreadsheetDb,
+  ]);
+
+  const flushGasPush = React.useCallback(async () => {
+    if (inFlightPushRef.current) return;
+    inFlightPushRef.current = true;
+    isPushingRef.current = true;
+
+    try {
+      let shouldContinue = true;
+      while (shouldContinue) {
+        shouldContinue = false;
+        const snap = latestStateRef.current;
+        const webAppUrl = (snap.spreadsheetDb.gasWebAppUrl || '').trim();
+        if (!webAppUrl) {
+          pendingPushRef.current = false;
+          break;
+        }
+
+        try {
+          const payload: GasDatabasePayload = {
+            employees: snap.employees,
+            schedules: {
+              ...snap.schedules,
+              [snap.monthKey]: snap.currentMonthSchedule,
+            },
+            leaveRequests: snap.leaveRequests,
+            shiftCodes: snap.shiftCodes,
+            holidays: snap.holidays,
+            leaveQuotas: snap.leaveQuotas,
+            leaveSettings: snap.leaveSettings,
+            adminAccounts: snap.adminAccounts,
+          };
+          const res = await callGasEndpoint({
+            webAppUrl,
+            token: (snap.spreadsheetDb.gasApiToken || '').trim(),
+            action: 'pushAll',
+            payload,
+          });
+          if (typeof res.version === 'string' && res.version) {
+            lastDbVersionRef.current = res.version;
+          }
+          setSpreadsheetDb((prev) => ({
+            ...prev,
+            gasSpreadsheetName:
+              typeof res.spreadsheetName === 'string'
+                ? res.spreadsheetName
+                : prev.gasSpreadsheetName,
+            gasLastSyncedAt: new Date().toISOString(),
+            gasLastSyncSummary: 'Sinkronisasi otomatis ke GAS berhasil',
+          }));
+        } catch {
+          // Keep UI responsive; next mutation or manual Push can retry
+        }
+
+        if (pendingPushRef.current) {
+          pendingPushRef.current = false;
+          shouldContinue = true;
+        }
+      }
+    } finally {
+      inFlightPushRef.current = false;
+      isPushingRef.current = false;
+    }
+  }, []);
+
+  const scheduleGasPush = React.useCallback(
+    (immediate = false) => {
+      const webAppUrl = (
+        latestStateRef.current.spreadsheetDb.gasWebAppUrl || ''
+      ).trim();
+      if (!webAppUrl) return;
+
+      isPushingRef.current = true;
+      if (inFlightPushRef.current) {
+        pendingPushRef.current = true;
+        return;
+      }
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+      }
+      pushTimerRef.current = setTimeout(
+        () => {
+          pushTimerRef.current = null;
+          void flushGasPush();
+        },
+        immediate ? 60 : 450
+      );
+    },
+    [flushGasPush]
+  );
+
+  // Automatic 2-second auto-refresh & synchronization loop (Database GAS -> App)
+  const activeGasUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+  const activeGasToken = (spreadsheetDb.gasApiToken || '').trim();
+
+  React.useEffect(() => {
+    if (!hydrated || !activeGasUrl) return;
+
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const intervalMs = Math.max(2000, (autoRefreshSeconds || 2) * 1000);
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (!document.hidden && !isPushingRef.current) {
+        try {
+          const res = await callGasEndpoint({
+            webAppUrl: activeGasUrl,
+            token: activeGasToken,
+            action: 'pullIfChanged',
+            payload: { lastVersion: lastDbVersionRef.current },
+          });
+          if (!cancelled && !isPushingRef.current && res) {
+            const incomingVer =
+              typeof res.version === 'string' ? res.version : undefined;
+            if (res.changed === true && res.data && typeof res.data === 'object') {
+              applyRemoteGasData(res.data as GasPullResponseData, {
+                spreadsheetName:
+                  typeof res.spreadsheetName === 'string'
+                    ? res.spreadsheetName
+                    : undefined,
+                version: incomingVer,
+              });
+            } else if (incomingVer) {
+              lastDbVersionRef.current = incomingVer;
+            }
+          }
+        } catch {
+          // Silently ignore transient polling failures
+        }
+      }
+      if (!cancelled) {
+        pollTimer = setTimeout(() => {
+          void runPoll();
+        }, intervalMs);
+      }
+    };
+
+    pollTimer = setTimeout(() => {
+      void runPoll();
+    }, intervalMs);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && !cancelled) {
+        if (pollTimer) clearTimeout(pollTimer);
+        void runPoll();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    hydrated,
+    activeGasUrl,
+    activeGasToken,
+    autoRefreshSeconds,
+    applyRemoteGasData,
+  ]);
 
   // Count total leave days (CT) this month across all employees for sidebar indicator
   const leaveCountThisMonth = React.useMemo(() => {
@@ -530,11 +672,6 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const handleAdminLoginSuccess = React.useCallback(
     (account: AdminAccount) => {
       setCurrentAdmin(account);
-      try {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, account.id);
-      } catch {
-        // Ignore session storage errors
-      }
       showToast(`Masuk sebagai ${account.displayName} (${account.roleTitle}).`);
     },
     [showToast]
@@ -542,11 +679,6 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleLogoutAdmin = React.useCallback(() => {
     setCurrentAdmin(null);
-    try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    } catch {
-      // Ignore
-    }
     setActiveTab((prev) => (ADMIN_ONLY_TABS.has(prev) ? 'sheet' : prev));
     showToast('Keluar dari mode Admin/PIC.');
   }, [showToast]);
@@ -577,8 +709,17 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           },
         };
       });
+      scheduleGasPush(false);
     },
-    [isAdmin, monthKey, employees, filters.year, filters.month, holidays]
+    [
+      isAdmin,
+      monthKey,
+      employees,
+      filters.year,
+      filters.month,
+      holidays,
+      scheduleGasPush,
+    ]
   );
 
   const handleAutoFillFiltered = React.useCallback(() => {
@@ -604,6 +745,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
+    scheduleGasPush(true);
     showToast(
       `Pola jadwal otomatis diterapkan untuk ${filteredEmployees.length} pegawai (${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}).`
     );
@@ -615,6 +757,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     filteredEmployees,
     filters.year,
     filters.month,
+    scheduleGasPush,
     showToast,
   ]);
 
@@ -644,9 +787,19 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           },
         };
       });
+      scheduleGasPush(true);
       showToast(`Pola otomatis diterapkan untuk ${emp.nama}.`);
     },
-    [isAdmin, holidays, monthKey, employees, filters.year, filters.month, showToast]
+    [
+      isAdmin,
+      holidays,
+      monthKey,
+      employees,
+      filters.year,
+      filters.month,
+      scheduleGasPush,
+      showToast,
+    ]
   );
 
   const handleClearRow = React.useCallback(
@@ -665,9 +818,19 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         nextMonth[emp.id] = {};
         return { ...prev, [monthKey]: nextMonth };
       });
+      scheduleGasPush(true);
       showToast(`Jadwal ${emp.nama} dikosongkan.`);
     },
-    [isAdmin, monthKey, employees, filters.year, filters.month, holidays, showToast]
+    [
+      isAdmin,
+      monthKey,
+      employees,
+      filters.year,
+      filters.month,
+      holidays,
+      scheduleGasPush,
+      showToast,
+    ]
   );
 
   const handleCopyPreviousMonth = React.useCallback(() => {
@@ -701,6 +864,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
+    scheduleGasPush(true);
     showToast(
       `Jadwal disalin dari ${INDONESIAN_MONTHS[prevMonth - 1]} ${prevYear} untuk ${filteredEmployees.length} pegawai.`
     );
@@ -713,6 +877,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     holidays,
     monthKey,
     filteredEmployees,
+    scheduleGasPush,
     showToast,
   ]);
 
@@ -733,6 +898,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
+    scheduleGasPush(true);
     showToast(
       `Jadwal dikosongkan untuk ${filteredEmployees.length} pegawai pada ${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}.`
     );
@@ -744,6 +910,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     filteredEmployees,
     filters.month,
     filters.year,
+    scheduleGasPush,
     showToast,
   ]);
 
@@ -772,8 +939,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         });
         showToast('Hari libur nasional ditambahkan dan diset otomatis OFF.');
       }
+      scheduleGasPush(true);
     },
-    [isAdmin, holidays, showToast]
+    [isAdmin, holidays, scheduleGasPush, showToast]
   );
 
   const handleAssignLeave = React.useCallback(
@@ -807,7 +975,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [isAdmin, holidays, filters.year, filters.month, handleSetCell, showToast]
   );
 
-  // Employee Leave Request Submission (Open without login!)
+  // Employee Leave Request Submission (Open without login -> Always pushes directly to Global GAS!)
   const handleSubmitLeaveRequest = React.useCallback(
     (payload: Omit<LeaveRequest, 'id' | 'status' | 'createdAt'>) => {
       const newReq: LeaveRequest = {
@@ -818,31 +986,38 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       };
       setLeaveRequests((prev) => [newReq, ...prev]);
 
-      // Optional automatic push to Google Apps Script DB_PERMOHONAN_CUTI when configured
-      if (spreadsheetDb.gasAutoSyncLeave && spreadsheetDb.gasWebAppUrl) {
+      const webAppUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+      if (webAppUrl) {
+        isPushingRef.current = true;
         callGasEndpoint({
-          webAppUrl: spreadsheetDb.gasWebAppUrl,
-          token: spreadsheetDb.gasApiToken || '',
+          webAppUrl,
+          token: (spreadsheetDb.gasApiToken || '').trim(),
           action: 'submitLeaveRequest',
           payload: newReq,
-        }).catch(() => {
-          // Keep local record intact even if GAS endpoint is temporarily unreachable
-        });
+        })
+          .then((res) => {
+            if (typeof res.version === 'string' && res.version) {
+              lastDbVersionRef.current = res.version;
+            }
+          })
+          .catch(() => {
+            showToast(
+              'Permohonan cuti tampil sementara, namun gagal mengirim ke Google Sheets. Periksa koneksi internet.'
+            );
+          })
+          .finally(() => {
+            isPushingRef.current = false;
+          });
       }
 
       showToast(
         `Permohonan ${payload.leaveCode} untuk ${payload.employeeName} (${payload.dates.length} hari) terkirim menunggu validasi PIC/Pimpinan.`
       );
     },
-    [
-      spreadsheetDb.gasAutoSyncLeave,
-      spreadsheetDb.gasWebAppUrl,
-      spreadsheetDb.gasApiToken,
-      showToast,
-    ]
+    [spreadsheetDb.gasWebAppUrl, spreadsheetDb.gasApiToken, showToast]
   );
 
-  // Admin / PIC Approves Leave Request -> Auto-writes CT / IZIN across all affected months
+  // Admin / PIC Approves Leave Request -> Auto-writes CT / IZIN across all affected months & syncs to GAS
   const handleApproveLeaveRequest = React.useCallback(
     (requestId: string, note: string) => {
       if (!isAdmin || !currentAdmin) return;
@@ -886,11 +1061,20 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         )
       );
 
+      scheduleGasPush(true);
       showToast(
         `Permohonan ${target.employeeName} disetujui. ${target.dates.length} hari otomatis masuk Kalender Cuti & Sheet Jam Kerja (${target.leaveCode}).`
       );
     },
-    [isAdmin, currentAdmin, leaveRequests, employees, holidays, showToast]
+    [
+      isAdmin,
+      currentAdmin,
+      leaveRequests,
+      employees,
+      holidays,
+      scheduleGasPush,
+      showToast,
+    ]
   );
 
   // Admin / PIC Rejects Leave Request
@@ -914,9 +1098,10 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             : r
         )
       );
+      scheduleGasPush(true);
       showToast(`Permohonan cuti ${target.employeeName} ditolak.`);
     },
-    [isAdmin, currentAdmin, leaveRequests, showToast]
+    [isAdmin, currentAdmin, leaveRequests, scheduleGasPush, showToast]
   );
 
   // Admin / PIC Revokes Approved Leave Request -> Restores default employee schedule for those dates
@@ -980,27 +1165,38 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         )
       );
 
+      scheduleGasPush(true);
       showToast(
         `Persetujuan cuti ${target.employeeName} dibatalkan dan jadwal kerja dikembalikan ke pola bawaan.`
       );
     },
-    [isAdmin, currentAdmin, leaveRequests, employees, holidays, showToast]
+    [
+      isAdmin,
+      currentAdmin,
+      leaveRequests,
+      employees,
+      holidays,
+      scheduleGasPush,
+      showToast,
+    ]
   );
 
   const handleUpdateEmployeeQuota = React.useCallback(
     (empId: string, quota: number) => {
       if (!isAdmin) return;
       setLeaveQuotas((prev) => ({ ...prev, [empId]: quota }));
+      scheduleGasPush(false);
     },
-    [isAdmin]
+    [isAdmin, scheduleGasPush]
   );
 
   const handleUpdateLeaveSettings = React.useCallback(
     (patch: Partial<LeaveSettings>) => {
       if (!isAdmin) return;
       setLeaveSettings((prev) => ({ ...prev, ...patch }));
+      scheduleGasPush(false);
     },
-    [isAdmin]
+    [isAdmin, scheduleGasPush]
   );
 
   const openPdfModal = React.useCallback(
@@ -1150,11 +1346,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           },
         }));
       }
+      scheduleGasPush(true);
       showToast(
         `Impor berhasil: ${result.employees.length} pegawai, ${result.filledCellsCount} sel jadwal diterapkan.`
       );
     },
-    [isAdmin, monthKey, showToast]
+    [isAdmin, monthKey, scheduleGasPush, showToast]
   );
 
   const handleSyncSpreadsheetResult = React.useCallback(
@@ -1183,13 +1380,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         lastSyncedAt: new Date().toISOString(),
         lastSyncSummary: summary,
       }));
+      scheduleGasPush(true);
       showToast(`Sinkronisasi Google Sheets berhasil: ${summary}.`);
     },
-    [isAdmin, monthKey, filters.month, filters.year, showToast]
+    [isAdmin, monthKey, filters.month, filters.year, scheduleGasPush, showToast]
   );
 
   const handleGetDatabasePayload = React.useCallback((): GasDatabasePayload => {
-    // Ensure active month is included in schedules payload
     const mergedSchedules: ScheduleStore = {
       ...schedules,
       [monthKey]: currentMonthSchedule,
@@ -1202,6 +1399,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       holidays,
       leaveQuotas,
       leaveSettings,
+      adminAccounts,
     };
   }, [
     employees,
@@ -1213,52 +1411,91 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     holidays,
     leaveQuotas,
     leaveSettings,
+    adminAccounts,
   ]);
 
   const handleApplyGasPullData = React.useCallback(
     (
       data: GasPullResponseData,
-      meta: { spreadsheetName?: string; summary: string }
+      meta: { spreadsheetName?: string; summary: string; version?: string }
     ) => {
       if (!isAdmin) return;
-      if (Array.isArray(data.employees) && data.employees.length > 0) {
-        setEmployees(data.employees);
-      }
-      if (
-        data.schedules &&
-        typeof data.schedules === 'object' &&
-        Object.keys(data.schedules).length > 0
-      ) {
-        setSchedules((prev) => ({ ...prev, ...data.schedules }));
-      }
-      if (Array.isArray(data.leaveRequests)) {
-        setLeaveRequests(data.leaveRequests);
-      }
-      if (Array.isArray(data.shiftCodes) && data.shiftCodes.length > 0) {
-        setShiftCodes(data.shiftCodes);
-      }
-      if (Array.isArray(data.holidays) && data.holidays.length > 0) {
-        setHolidays(data.holidays);
-      }
-      if (data.leaveQuotas && typeof data.leaveQuotas === 'object') {
-        setLeaveQuotas(data.leaveQuotas);
-      }
-      if (data.leaveSettings && typeof data.leaveSettings === 'object') {
-        setLeaveSettings((prev) => ({
-          ...prev,
-          ...(data.leaveSettings as Partial<LeaveSettings>),
-        }));
-      }
-      setSpreadsheetDb((prev) => ({
-        ...prev,
-        gasSpreadsheetName: meta.spreadsheetName || prev.gasSpreadsheetName,
-        gasLastSyncedAt: new Date().toISOString(),
-        gasLastSyncSummary: meta.summary,
-      }));
+      applyRemoteGasData(data, {
+        spreadsheetName: meta.spreadsheetName,
+        summary: meta.summary,
+        version: meta.version,
+        recordSyncMeta: true,
+      });
       showToast(`Sinkronisasi Pull GAS berhasil: ${meta.summary}.`);
     },
-    [isAdmin, showToast]
+    [isAdmin, applyRemoteGasData, showToast]
   );
+
+  const handleSaveGlobalGasConfig = React.useCallback(
+    async (
+      gasWebAppUrl: string,
+      gasApiToken: string
+    ): Promise<{ savedOnServer: boolean; error?: string }> => {
+      const cleanUrl = gasWebAppUrl.trim();
+      const cleanToken = gasApiToken.trim();
+
+      const saveRes = await saveGlobalGasConfigToServer(
+        cleanUrl,
+        autoRefreshSeconds
+      );
+      if (saveRes.error) {
+        return saveRes;
+      }
+
+      lastDbVersionRef.current = '';
+      setSpreadsheetDb((prev) => ({
+        ...prev,
+        gasWebAppUrl: cleanUrl,
+        gasApiToken: cleanToken,
+      }));
+
+      // Immediately pull latest data from newly connected global GAS database
+      if (cleanUrl) {
+        try {
+          const pullRes = await callGasEndpoint({
+            webAppUrl: cleanUrl,
+            token: cleanToken,
+            action: 'pullAll',
+          });
+          if (pullRes && pullRes.data && typeof pullRes.data === 'object') {
+            applyRemoteGasData(pullRes.data as GasPullResponseData, {
+              spreadsheetName:
+                typeof pullRes.spreadsheetName === 'string'
+                  ? pullRes.spreadsheetName
+                  : undefined,
+              version:
+                typeof pullRes.version === 'string'
+                  ? pullRes.version
+                  : undefined,
+              summary: 'Sinkronisasi awal dari database global GAS',
+              recordSyncMeta: true,
+            });
+          }
+        } catch {
+          // Allow admin to run setupDatabase() or Push if GAS sheet is brand new
+        }
+      }
+
+      showToast(
+        saveRes.savedOnServer
+          ? 'Konfigurasi GAS tersimpan secara GLOBAL untuk semua browser.'
+          : 'Koneksi GAS aktif. Unduh sijaga-config.json agar aktif global di Hostinger statis.'
+      );
+      return saveRes;
+    },
+    [autoRefreshSeconds, applyRemoteGasData, showToast]
+  );
+
+  const handleRecordGasVersion = React.useCallback((version?: string) => {
+    if (version) {
+      lastDbVersionRef.current = version;
+    }
+  }, []);
 
   const handleExportJsonBackup = React.useCallback(() => {
     const { gasApiToken: _omittedToken, ...safeSpreadsheetDb } = spreadsheetDb;
@@ -1282,7 +1519,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     const link = document.createElement('a');
     link.href = url;
     const stamp = new Date().toISOString().slice(0, 10);
-    link.download = `BACKUP_KALENDER_PEGAWAI_PKMKSS_${stamp}.json`;
+    link.download = `BACKUP_SIJAGA_PKMKSS_${stamp}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1337,14 +1574,20 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           setSpreadsheetDb((prev) => ({
             ...prev,
             ...(parsed.spreadsheetDb as Partial<SpreadsheetDbConfig>),
+            gasWebAppUrl:
+              prev.gasWebAppUrl ||
+              ((parsed.spreadsheetDb as Partial<SpreadsheetDbConfig>)
+                .gasWebAppUrl ??
+                ''),
           }));
         }
+        scheduleGasPush(true);
         showToast('Database berhasil dipulihkan dari file backup JSON.');
       } catch {
         showToast('Gagal membaca file backup JSON. Pastikan file tidak rusak.');
       }
     },
-    [isAdmin, showToast]
+    [isAdmin, scheduleGasPush, showToast]
   );
 
   const handleSaveEmployee = React.useCallback(
@@ -1357,39 +1600,37 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         }
         return prev.map((item) => (item.id === emp.id ? emp : item));
       });
+      scheduleGasPush(true);
       showToast(
         isNew
           ? `Pegawai ${emp.nama} berhasil ditambahkan.`
           : `Data ${emp.nama} berhasil diperbarui.`
       );
     },
-    [isAdmin, showToast]
+    [isAdmin, scheduleGasPush, showToast]
   );
 
   const handleDeleteEmployee = React.useCallback(
     (empId: string) => {
       if (!isAdmin) return;
       setEmployees((prev) => prev.filter((e) => e.id !== empId));
+      scheduleGasPush(true);
       showToast('Data pegawai berhasil dihapus.');
     },
-    [isAdmin, showToast]
+    [isAdmin, scheduleGasPush, showToast]
   );
 
   const handleResetAllAppData = React.useCallback(() => {
     if (!isAdmin) return;
-    try {
-      Object.values(STORAGE_KEYS).forEach((k) => {
-        if (k !== STORAGE_KEYS.adminAccounts) {
-          localStorage.removeItem(k);
-        }
-      });
-    } catch {
-      // Ignore
-    }
     setEmployees(initialEmployees);
     setShiftCodes(DEFAULT_SHIFT_CODES);
     setHolidays(DEFAULT_HOLIDAYS);
-    setSpreadsheetDb(DEFAULT_SPREADSHEET_DB);
+    setSpreadsheetDb((prev) => ({
+      ...DEFAULT_SPREADSHEET_DB,
+      gasWebAppUrl: prev.gasWebAppUrl,
+      gasApiToken: prev.gasApiToken,
+      gasSpreadsheetName: prev.gasSpreadsheetName,
+    }));
     setLeaveQuotas({});
     setLeaveSettings(DEFAULT_LEAVE_SETTINGS);
     setLeaveRequests([]);
@@ -1402,8 +1643,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       ),
     });
     setFilters(DEFAULT_FILTERS);
+    scheduleGasPush(true);
     showToast('Data dikembalikan ke spreadsheet awal (157 pegawai).');
-  }, [isAdmin, initialEmployees, showToast]);
+  }, [isAdmin, initialEmployees, scheduleGasPush, showToast]);
 
   const showFilterBar =
     activeTab !== 'settings' &&
@@ -1599,20 +1841,27 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
               {isAdmin && activeTab === 'settings' && (
                 <ShiftSettingsView
                   shiftCodes={shiftCodes}
-                  onUpdateShiftCodes={setShiftCodes}
+                  onUpdateShiftCodes={(next) => {
+                    setShiftCodes(next);
+                    scheduleGasPush(false);
+                  }}
                   onResetShiftCodes={() => {
                     setShiftCodes(DEFAULT_SHIFT_CODES);
+                    scheduleGasPush(true);
                     showToast('13 kode jam kerja bawaan dikembalikan.');
                   }}
                   holidays={holidays}
                   onUpdateHolidays={handleUpdateHolidays}
                   spreadsheetDb={spreadsheetDb}
+                  autoRefreshSeconds={autoRefreshSeconds}
                   onUpdateSpreadsheetDb={(next) => {
                     setSpreadsheetDb(next);
                   }}
+                  onSaveGlobalGasConfig={handleSaveGlobalGasConfig}
                   onSyncSpreadsheetResult={handleSyncSpreadsheetResult}
                   onGetDatabasePayload={handleGetDatabasePayload}
                   onApplyGasPullData={handleApplyGasPullData}
+                  onRecordGasVersion={handleRecordGasVersion}
                   onToast={showToast}
                   onOpenCsvImport={() => setImportModalOpen(true)}
                   onExportJsonBackup={handleExportJsonBackup}
@@ -1621,6 +1870,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   currentAdmin={currentAdmin}
                   onUpdateAdminAccounts={(next) => {
                     setAdminAccounts(next);
+                    scheduleGasPush(true);
                     showToast('Daftar akun Admin/PIC berhasil diperbarui.');
                   }}
                   year={filters.year}
