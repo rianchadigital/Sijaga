@@ -9,9 +9,11 @@ import {
   FileSpreadsheet,
   KeyRound,
   Link2,
+  MessageCircle,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -20,12 +22,21 @@ import {
 import {
   AdminAccount,
   HolidayItem,
+  PicWaContactsMap,
   ShiftCategory,
   ShiftCodeConfig,
   ShiftColorTone,
   SpreadsheetDbConfig,
 } from '@/lib/types';
-import { INDONESIAN_MONTHS, TONE_STYLES } from '@/lib/schedule-defaults';
+import {
+  getShortFacilityName,
+  INDONESIAN_MONTHS,
+  TONE_STYLES,
+} from '@/lib/schedule-defaults';
+import {
+  formatWhatsAppDisplay,
+  normalizeWhatsAppNumber,
+} from '@/lib/whatsapp-utils';
 import { ImportedCsvResult, parseImportedCsv } from '@/lib/csv';
 import { hashPassword } from '@/lib/auth-utils';
 import GasDatabasePanel, {
@@ -64,6 +75,9 @@ interface ShiftSettingsViewProps {
   adminAccounts: AdminAccount[];
   currentAdmin: AdminAccount | null;
   onUpdateAdminAccounts: (next: AdminAccount[]) => void;
+  facilities: string[];
+  picWaContacts: PicWaContactsMap;
+  onUpdatePicWaContacts: (next: PicWaContactsMap) => void;
   year: number;
   month: number;
   onResetAllAppData: () => void;
@@ -73,6 +87,7 @@ const CATEGORIES: ShiftCategory[] = [
   'Shift',
   'Rawat Jalan',
   'Manajemen',
+  'PJLP',
   'Libur & Cuti',
 ];
 
@@ -84,13 +99,16 @@ const TONES: { value: ShiftColorTone; label: string }[] = [
   { value: 'blue', label: 'Biru' },
   { value: 'indigo', label: 'Indigo' },
   { value: 'violet', label: 'Ungu' },
+  { value: 'fuchsia', label: 'Magenta / Fuchsia' },
   { value: 'emerald', label: 'Hijau Emerald' },
   { value: 'green', label: 'Hijau Tua' },
   { value: 'lime', label: 'Hijau Lime' },
+  { value: 'yellow', label: 'Kuning Cerah' },
   { value: 'amber', label: 'Kuning Amber' },
   { value: 'orange', label: 'Oranye' },
   { value: 'rose', label: 'Merah Muda (Pink)' },
   { value: 'slate', label: 'Abu Gelap (Slate)' },
+  { value: 'zinc', label: 'Hitam Arang (Zinc)' },
 ];
 
 type SettingsSectionTab = 'database' | 'shifts' | 'access';
@@ -116,6 +134,9 @@ export default function ShiftSettingsView({
   adminAccounts,
   currentAdmin,
   onUpdateAdminAccounts,
+  facilities,
+  picWaContacts,
+  onUpdatePicWaContacts,
   year,
   month,
   onResetAllAppData,
@@ -160,6 +181,49 @@ export default function ShiftSettingsView({
   const [adminFormMsg, setAdminFormMsg] = React.useState<string | null>(null);
   const [pwChangeId, setPwChangeId] = React.useState<string | null>(null);
   const [pwChangeValue, setPwChangeValue] = React.useState('');
+
+  // PIC WhatsApp per Tempat Tugas draft state
+  const [picWaDrafts, setPicWaDrafts] = React.useState<PicWaContactsMap>({});
+  const [picWaDirty, setPicWaDirty] = React.useState(false);
+  const [picWaSaved, setPicWaSaved] = React.useState(false);
+
+  const effectivePicWaContacts = picWaDirty ? picWaDrafts : picWaContacts;
+
+  const handleEditPicWaField = (
+    facility: string,
+    field: 'picName' | 'waNumber',
+    value: string
+  ) => {
+    const base = picWaDirty ? picWaDrafts : picWaContacts;
+    const current = base[facility] || { picName: '', waNumber: '' };
+    setPicWaDrafts({
+      ...base,
+      [facility]: {
+        ...current,
+        [field]: value,
+      },
+    });
+    setPicWaDirty(true);
+    setPicWaSaved(false);
+  };
+
+  const handleSavePicWaContacts = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: PicWaContactsMap = {};
+    for (const fac of facilities) {
+      const entry = effectivePicWaContacts[fac];
+      if (!entry) continue;
+      const picName = entry.picName.trim();
+      const waNumber = normalizeWhatsAppNumber(entry.waNumber);
+      if (picName || waNumber) {
+        cleaned[fac] = { picName, waNumber };
+      }
+    }
+    onUpdatePicWaContacts(cleaned);
+    setPicWaDirty(false);
+    setPicWaSaved(true);
+    setTimeout(() => setPicWaSaved(false), 2500);
+  };
 
   const handleSaveSpreadsheetConfig = (e: React.FormEvent) => {
     e.preventDefault();
@@ -698,7 +762,7 @@ export default function ShiftSettingsView({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset 13 Kode Bawaan</span>
+                <span>Reset 17 Kode Bawaan</span>
               </button>
             </div>
 
@@ -1224,6 +1288,118 @@ export default function ShiftSettingsView({
                   <Plus className="w-3.5 h-3.5" />
                   <span>Tambah PIC</span>
                 </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Kontak WhatsApp PIC per Tempat Tugas */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <form onSubmit={handleSavePicWaContacts}>
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <MessageCircle className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-slate-900">
+                      Kontak WhatsApp PIC per Tempat Tugas ({facilities.length} Unit)
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Nomor WhatsApp PIC di masing-masing unit akan menjadi tujuan otomatis saat pegawai mengirim notifikasi permohonan cuti melalui WhatsApp. Tersimpan global di database GAS.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {picWaSaved ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Tersimpan ke Database</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan Kontak WA PIC</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[680px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="px-5 py-2.5">Tempat Tugas / Unit</th>
+                      <th className="px-3 py-2.5 w-60">Nama PIC Unit</th>
+                      <th className="px-3 py-2.5 w-56">No. WhatsApp PIC (08... / 628...)</th>
+                      <th className="px-4 py-2.5 w-44">Format Tujuan WA</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {facilities.map((fac) => {
+                      const entry = effectivePicWaContacts[fac] || {
+                        picName: '',
+                        waNumber: '',
+                      };
+                      const formattedPreview = formatWhatsAppDisplay(
+                        entry.waNumber
+                      );
+                      return (
+                        <tr key={fac} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-2.5">
+                            <div className="font-semibold text-slate-900">
+                              {getShortFacilityName(fac)}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {fac}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="text"
+                              value={entry.picName}
+                              onChange={(e) =>
+                                handleEditPicWaField(
+                                  fac,
+                                  'picName',
+                                  e.target.value
+                                )
+                              }
+                              placeholder="Contoh: Ibu Siti (PIC Kepegawaian)"
+                              className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="tel"
+                              value={entry.waNumber}
+                              onChange={(e) =>
+                                handleEditPicWaField(
+                                  fac,
+                                  'waNumber',
+                                  e.target.value
+                                )
+                              }
+                              placeholder="0812xxxxxxxx"
+                              className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
+                            />
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px]">
+                            {formattedPreview ? (
+                              <span className="text-emerald-700 font-medium">
+                                {formattedPreview}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                Belum diatur
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </form>
           </section>

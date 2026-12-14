@@ -12,6 +12,7 @@ import {
   LeaveQuotaMap,
   LeaveRequest,
   LeaveSettings,
+  PicWaContactsMap,
   ReportPeriodMode,
   ScheduleStore,
   ShiftCodeConfig,
@@ -26,6 +27,7 @@ import {
   getDaysInMonth,
   getMonthKey,
   INDONESIAN_MONTHS,
+  PJLP_DEFAULT_SHIFT_CODES,
   sortJadwalGroups,
 } from '@/lib/schedule-defaults';
 import {
@@ -121,6 +123,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     DEFAULT_LEAVE_SETTINGS
   );
   const [leaveRequests, setLeaveRequests] = React.useState<LeaveRequest[]>([]);
+  const [picWaContacts, setPicWaContacts] = React.useState<PicWaContactsMap>(
+    {}
+  );
   const [adminAccounts, setAdminAccounts] = React.useState<AdminAccount[]>([]);
   const [currentAdmin, setCurrentAdmin] = React.useState<AdminAccount | null>(
     null
@@ -188,7 +193,18 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         setLeaveRequests(pulled.leaveRequests);
       }
       if (Array.isArray(pulled.shiftCodes) && pulled.shiftCodes.length > 0) {
-        setShiftCodes(pulled.shiftCodes);
+        // Ensure the 4 PJLP shift codes exist even when pulling from an older GAS sheet
+        const existingCodes = new Set(
+          pulled.shiftCodes.map((s) => s.code.trim().toLowerCase())
+        );
+        const missingPjlp = PJLP_DEFAULT_SHIFT_CODES.filter(
+          (p) => !existingCodes.has(p.code.trim().toLowerCase())
+        );
+        setShiftCodes(
+          missingPjlp.length > 0
+            ? [...pulled.shiftCodes, ...missingPjlp]
+            : pulled.shiftCodes
+        );
       }
       if (Array.isArray(pulled.holidays) && pulled.holidays.length > 0) {
         setHolidays(pulled.holidays);
@@ -201,6 +217,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           ...prev,
           ...(pulled.leaveSettings as Partial<LeaveSettings>),
         }));
+      }
+      if (pulled.picWaContacts && typeof pulled.picWaContacts === 'object') {
+        setPicWaContacts(pulled.picWaContacts);
       }
       if (
         Array.isArray(pulled.adminAccounts) &&
@@ -347,6 +366,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     holidays,
     leaveQuotas,
     leaveSettings,
+    picWaContacts,
     adminAccounts,
     spreadsheetDb,
   });
@@ -362,6 +382,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       holidays,
       leaveQuotas,
       leaveSettings,
+      picWaContacts,
       adminAccounts,
       spreadsheetDb,
     };
@@ -375,6 +396,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     holidays,
     leaveQuotas,
     leaveSettings,
+    picWaContacts,
     adminAccounts,
     spreadsheetDb,
   ]);
@@ -407,6 +429,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             holidays: snap.holidays,
             leaveQuotas: snap.leaveQuotas,
             leaveSettings: snap.leaveSettings,
+            picWaContacts: snap.picWaContacts,
             adminAccounts: snap.adminAccounts,
           };
           const res = await callGasEndpoint({
@@ -1401,6 +1424,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       holidays,
       leaveQuotas,
       leaveSettings,
+      picWaContacts,
       adminAccounts,
     };
   }, [
@@ -1413,6 +1437,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     holidays,
     leaveQuotas,
     leaveSettings,
+    picWaContacts,
     adminAccounts,
   ]);
 
@@ -1512,6 +1537,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       leaveQuotas,
       leaveSettings,
       leaveRequests,
+      picWaContacts,
       spreadsheetDb: safeSpreadsheetDb,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -1535,6 +1561,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     leaveQuotas,
     leaveSettings,
     leaveRequests,
+    picWaContacts,
     spreadsheetDb,
     showToast,
   ]);
@@ -1571,6 +1598,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         }
         if (Array.isArray(parsed.leaveRequests)) {
           setLeaveRequests(parsed.leaveRequests as LeaveRequest[]);
+        }
+        if (parsed.picWaContacts && typeof parsed.picWaContacts === 'object') {
+          setPicWaContacts(parsed.picWaContacts as PicWaContactsMap);
         }
         if (parsed.spreadsheetDb && typeof parsed.spreadsheetDb === 'object') {
           setSpreadsheetDb((prev) => ({
@@ -1636,6 +1666,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     setLeaveQuotas({});
     setLeaveSettings(DEFAULT_LEAVE_SETTINGS);
     setLeaveRequests([]);
+    setPicWaContacts({});
     setSchedules({
       '2026-01': generateMonthScheduleForEmployees(
         initialEmployees,
@@ -1770,6 +1801,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   leaveQuotas={leaveQuotas}
                   leaveSettings={leaveSettings}
                   leaveRequests={leaveRequests}
+                  picWaContacts={picWaContacts}
                   onSubmitRequest={handleSubmitLeaveRequest}
                   onApproveRequest={handleApproveLeaveRequest}
                   onRejectRequest={handleRejectLeaveRequest}
@@ -1855,7 +1887,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onResetShiftCodes={() => {
                     setShiftCodes(DEFAULT_SHIFT_CODES);
                     scheduleGasPush(true);
-                    showToast('13 kode jam kerja bawaan dikembalikan.');
+                    showToast('17 kode jam kerja bawaan (termasuk PJLP) dikembalikan.');
                   }}
                   holidays={holidays}
                   onUpdateHolidays={handleUpdateHolidays}
@@ -1879,6 +1911,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     setAdminAccounts(next);
                     scheduleGasPush(true);
                     showToast('Daftar akun Admin/PIC berhasil diperbarui.');
+                  }}
+                  facilities={facilities}
+                  picWaContacts={picWaContacts}
+                  onUpdatePicWaContacts={(next) => {
+                    setPicWaContacts(next);
+                    scheduleGasPush(true);
+                    showToast('Kontak WhatsApp PIC per Tempat Tugas berhasil disimpan.');
                   }}
                   year={filters.year}
                   month={filters.month}

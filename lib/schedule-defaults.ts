@@ -204,7 +204,54 @@ export const DEFAULT_SHIFT_CODES: ShiftCodeConfig[] = [
     tone: 'slate',
     description: 'Jam kerja manajemen & tata usaha hari Jumat',
   },
+  {
+    code: 'CS Pagi',
+    label: 'CS Pagi (Kebersihan)',
+    startTime: '07:00',
+    endTime: '17:00',
+    hours: 10,
+    category: 'PJLP',
+    isWorkDay: true,
+    tone: 'cyan',
+    description: 'Jadwal kerja PJLP Cleaning Service shift pagi (07.00–17.00)',
+  },
+  {
+    code: 'CS Malam',
+    label: 'CS Malam (Kebersihan)',
+    startTime: '17:00',
+    endTime: '07:00',
+    hours: 14,
+    category: 'PJLP',
+    isWorkDay: true,
+    tone: 'fuchsia',
+    description: 'Jadwal kerja PJLP Cleaning Service shift malam (17.00–07.00)',
+  },
+  {
+    code: 'Scrty Pagi',
+    label: 'Security Pagi (Keamanan)',
+    startTime: '07:00',
+    endTime: '17:00',
+    hours: 10,
+    category: 'PJLP',
+    isWorkDay: true,
+    tone: 'yellow',
+    description: 'Jadwal kerja PJLP Security / Keamanan shift pagi (07.00–17.00)',
+  },
+  {
+    code: 'Scrty Malam',
+    label: 'Security Malam (Keamanan)',
+    startTime: '17:00',
+    endTime: '07:00',
+    hours: 14,
+    category: 'PJLP',
+    isWorkDay: true,
+    tone: 'zinc',
+    description: 'Jadwal kerja PJLP Security / Keamanan shift malam (17.00–07.00)',
+  },
 ];
+
+export const PJLP_DEFAULT_SHIFT_CODES: ShiftCodeConfig[] =
+  DEFAULT_SHIFT_CODES.filter((item) => item.category === 'PJLP');
 
 export const DEFAULT_HOLIDAYS: HolidayItem[] = [
   // 2026
@@ -353,6 +400,24 @@ export const TONE_STYLES: Record<
     swatch: 'bg-slate-700',
     text: 'text-slate-700',
   },
+  fuchsia: {
+    cell: 'bg-fuchsia-700 text-white border-fuchsia-800 font-semibold',
+    cellHover: 'hover:bg-fuchsia-800',
+    swatch: 'bg-fuchsia-700',
+    text: 'text-fuchsia-700',
+  },
+  yellow: {
+    cell: 'bg-yellow-400 text-slate-950 border-yellow-500 font-semibold',
+    cellHover: 'hover:bg-yellow-500',
+    swatch: 'bg-yellow-400',
+    text: 'text-yellow-700',
+  },
+  zinc: {
+    cell: 'bg-zinc-800 text-white border-zinc-900 font-semibold',
+    cellHover: 'hover:bg-zinc-900',
+    swatch: 'bg-zinc-800',
+    text: 'text-zinc-800',
+  },
 };
 
 /**
@@ -394,7 +459,10 @@ export function generateEmployeeMonthSchedule(
       continue;
     }
 
-    if (group === 'MANAJEMEN' || group === 'PJLP') {
+    if (group === 'PJLP') {
+      // Default kode jam kerja PJLP: CS Pagi (07.00–17.00)
+      row[day] = 'CS Pagi';
+    } else if (group === 'MANAJEMEN') {
       // Senin–Kamis: Normal, Jumat: Normal J
       if (dow === 5) {
         row[day] = 'Normal J';

@@ -26,6 +26,7 @@ import {
   LeaveQuotaMap,
   LeaveRequest,
   LeaveSettings,
+  PicWaContactsMap,
   ScheduleStore,
   ShiftCodeConfig,
   SpreadsheetDbConfig,
@@ -41,6 +42,7 @@ export interface GasDatabasePayload {
   holidays: HolidayItem[];
   leaveQuotas: LeaveQuotaMap;
   leaveSettings: LeaveSettings;
+  picWaContacts: PicWaContactsMap;
   adminAccounts: AdminAccount[];
 }
 
@@ -52,6 +54,7 @@ export interface GasPullResponseData {
   holidays?: HolidayItem[];
   leaveQuotas?: LeaveQuotaMap;
   leaveSettings?: Partial<LeaveSettings> | null;
+  picWaContacts?: PicWaContactsMap;
   adminAccounts?: AdminAccount[];
 }
 

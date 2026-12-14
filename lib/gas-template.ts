@@ -217,9 +217,10 @@ function setupDatabase() {
       seedDefaultHolidays_(sheet);
     }
     if (isNew && def.name === SHEET_NAMES.PENGATURAN) {
-      sheet.getRange(2, 1, 2, 3).setValues([
+      sheet.getRange(2, 1, 3, 3).setValues([
         ['leaveSettings', JSON.stringify({ defaultAnnualQuota: 12, maxConcurrentPct: 20 }), new Date().toISOString()],
         ['leaveQuotas', JSON.stringify({}), new Date().toISOString()],
+        ['picWaContacts', JSON.stringify({}), new Date().toISOString()],
       ]);
     }
   }
@@ -510,12 +511,14 @@ function pullAllDatabase_() {
   var settingsRows = readTableObjects_(ss.getSheetByName(SHEET_NAMES.PENGATURAN));
   var leaveQuotas = {};
   var leaveSettings = null;
+  var picWaContacts = {};
   for (var s = 0; s < settingsRows.length; s++) {
     var k = String(settingsRows[s].key || '');
     var raw = String(settingsRows[s].valueJson || '');
     try {
       if (k === 'leaveQuotas' && raw) leaveQuotas = JSON.parse(raw);
       if (k === 'leaveSettings' && raw) leaveSettings = JSON.parse(raw);
+      if (k === 'picWaContacts' && raw) picWaContacts = JSON.parse(raw);
     } catch (e) {
       // Abaikan JSON rusak
     }
@@ -545,6 +548,7 @@ function pullAllDatabase_() {
       holidays: holidays,
       leaveQuotas: leaveQuotas,
       leaveSettings: leaveSettings,
+      picWaContacts: picWaContacts,
       adminAccounts: adminAccounts,
     },
   };
@@ -673,6 +677,7 @@ function pushAllDatabase_(payload) {
   var settingRows = [
     ['leaveSettings', JSON.stringify(payload.leaveSettings || { defaultAnnualQuota: 12, maxConcurrentPct: 20 }), nowIso],
     ['leaveQuotas', JSON.stringify(payload.leaveQuotas || {}), nowIso],
+    ['picWaContacts', JSON.stringify(payload.picWaContacts || {}), nowIso],
   ];
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PENGATURAN), settingRows);
 
@@ -826,19 +831,23 @@ function jsonResponse_(obj) {
 
 function seedDefaultShiftCodes_(sheet) {
   var defaults = [
-    ['P1', 'Pagi 1', '07:00', '14:00', 7, 'Shift', true, 'cyan', 'Dinas Pagi 1 (Shift / Layanan 24 Jam)'],
-    ['PR', 'Pagi Reguler', '07:30', '14:30', 7, 'Shift', true, 'teal', 'Dinas Pagi Reguler'],
-    ['SR', 'Siang / Sore', '14:00', '21:00', 7, 'Shift', true, 'amber', 'Dinas Siang / Sore'],
-    ['M1', 'Malam 1', '21:00', '07:00', 10, 'Shift', true, 'indigo', 'Dinas Malam 1 (Layanan 24 Jam)'],
-    ['MR', 'Malam Reguler', '21:00', '07:00', 10, 'Shift', true, 'violet', 'Dinas Malam Reguler'],
-    ['Rajal S', 'Rajal Senin', '07:30', '16:00', 8, 'Rawat Jalan', true, 'sky', 'Rawat Jalan hari Senin'],
-    ['Rajal N', 'Rajal Normal (Sel-Kam)', '07:30', '16:00', 8, 'Rawat Jalan', true, 'blue', 'Rawat Jalan Selasa–Kamis'],
-    ['Rajal J', 'Rajal Jumat', '07:30', '16:30', 8, 'Rawat Jalan', true, 'orange', 'Rawat Jalan hari Jumat'],
-    ['Normal', 'Manajemen Normal (Sen-Kam)', '07:30', '16:00', 8, 'Manajemen', true, 'emerald', 'Jam kerja Manajemen Senin–Kamis'],
-    ['Normal J', 'Manajemen Jumat', '07:30', '16:30', 8, 'Manajemen', true, 'green', 'Jam kerja Manajemen hari Jumat'],
-    ['OFF', 'Libur / Hari Besar', '-', '-', 0, 'Libur & Cuti', false, 'red', 'Hari libur mingguan / libur nasional'],
-    ['CT', 'Cuti Tahunan', '-', '-', 0, 'Libur & Cuti', false, 'rose', 'Cuti Tahunan pegawai'],
-    ['IZIN', 'Izin / Sakit / Dinas', '-', '-', 0, 'Libur & Cuti', false, 'slate', 'Izin resmi, sakit, atau dinas luar'],
+    ['P1', 'Pagi 1 (Shift)', '07:30', '14:30', 7, 'Shift', true, 'teal', 'Dinas shift pagi IGD / Rawat Inap / Pelayanan 24 Jam'],
+    ['PR', 'Pagi Reguler / Khusus', '07:30', '14:00', 6.5, 'Shift', true, 'sky', 'Dinas shift pagi penyesuaian / reguler / Ramadhan'],
+    ['M1', 'Malam 1 (Shift)', '20:00', '08:00', 12, 'Shift', true, 'indigo', 'Dinas shift malam penuh pelayanan 24 jam'],
+    ['MR', 'Malam Reguler / Khusus', '20:00', '07:30', 11.5, 'Shift', true, 'violet', 'Dinas shift malam penyesuaian / reguler / Ramadhan'],
+    ['SR', 'Sore Reguler (Shift)', '14:00', '20:30', 6.5, 'Shift', true, 'amber', 'Dinas shift sore pelayanan 24 jam'],
+    ['OFF', 'Libur / Lepas Piket', '-', '-', 0, 'Libur & Cuti', false, 'red', 'Hari libur nasional, akhir pekan, atau lepas piket'],
+    ['CT', 'Cuti Tahunan', '-', '-', 0, 'Libur & Cuti', false, 'rose', 'Cuti tahunan / cuti resmi pegawai yang disetujui'],
+    ['IZIN', 'Izin Resmi', '-', '-', 0, 'Libur & Cuti', false, 'orange', 'Izin tidak masuk kerja / sakit / dinas luar khusus'],
+    ['Rajal N', 'Rawat Jalan Normal (Sel–Kam)', '07:30', '16:00', 8.5, 'Rawat Jalan', true, 'emerald', 'Pelayanan Rawat Jalan hari Selasa s.d. Kamis'],
+    ['Rajal J', 'Rawat Jalan Jumat', '07:30', '16:30', 9, 'Rawat Jalan', true, 'green', 'Pelayanan Rawat Jalan khusus hari Jumat'],
+    ['Rajal S', 'Rawat Jalan Senin', '07:30', '16:00', 8.5, 'Rawat Jalan', true, 'lime', 'Pelayanan Rawat Jalan khusus hari Senin'],
+    ['Normal', 'Jam Kerja Normal', '07:30', '16:00', 8.5, 'Manajemen', true, 'blue', 'Jam kerja manajemen & tata usaha Senin s.d. Kamis'],
+    ['Normal J', 'Jam Kerja Normal Jumat', '07:30', '16:30', 9, 'Manajemen', true, 'slate', 'Jam kerja manajemen & tata usaha hari Jumat'],
+    ['CS Pagi', 'CS Pagi (Kebersihan)', '07:00', '17:00', 10, 'PJLP', true, 'cyan', 'Jadwal kerja PJLP Cleaning Service shift pagi (07.00–17.00)'],
+    ['CS Malam', 'CS Malam (Kebersihan)', '17:00', '07:00', 14, 'PJLP', true, 'fuchsia', 'Jadwal kerja PJLP Cleaning Service shift malam (17.00–07.00)'],
+    ['Scrty Pagi', 'Security Pagi (Keamanan)', '07:00', '17:00', 10, 'PJLP', true, 'yellow', 'Jadwal kerja PJLP Security / Keamanan shift pagi (07.00–17.00)'],
+    ['Scrty Malam', 'Security Malam (Keamanan)', '17:00', '07:00', 14, 'PJLP', true, 'zinc', 'Jadwal kerja PJLP Security / Keamanan shift malam (17.00–07.00)'],
   ];
   sheet.getRange(2, 1, defaults.length, defaults[0].length).setValues(defaults);
 }

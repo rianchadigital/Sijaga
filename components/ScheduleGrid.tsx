@@ -187,7 +187,11 @@ const ScheduleRow = React.memo(function ScheduleRow({
                   ? `${emp.nama} — Tgl ${day}: ${cfg.code} (${cfg.label}, ${cfg.startTime}–${cfg.endTime})`
                   : `${emp.nama} — Tgl ${day}: Belum diisi`
               }
-              className={`w-full h-8 px-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors select-none focus-visible:outline-2 focus-visible:outline-teal-700 ${
+              className={`w-full h-8 rounded font-medium whitespace-nowrap transition-colors select-none focus-visible:outline-2 focus-visible:outline-teal-700 ${
+                code && code.length > 8
+                  ? 'px-0.5 text-[9.5px] tracking-tight'
+                  : 'px-1 text-[11px]'
+              } ${
                 readOnly
                   ? 'cursor-default'
                   : paintCode !== null

@@ -66,6 +66,9 @@ const PDF_TONE_RGB: Record<
   green: { fill: [22, 101, 52], text: [255, 255, 255] },
   lime: { fill: [77, 124, 15], text: [255, 255, 255] },
   slate: { fill: [51, 65, 85], text: [255, 255, 255] },
+  fuchsia: { fill: [162, 28, 175], text: [255, 255, 255] },
+  yellow: { fill: [250, 204, 21], text: [15, 23, 42] },
+  zinc: { fill: [39, 39, 42], text: [255, 255, 255] },
 };
 
 function createPdfDoc(paperSize: PdfPaperSize): jsPDF {

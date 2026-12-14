@@ -204,7 +204,7 @@ export function computeWorkReport({
             trend.workDays++;
             trend.totalHours += cfg.hours;
 
-            if (cfg.category === 'Shift') empShiftDays++;
+            if (cfg.category === 'Shift' || cfg.category === 'PJLP') empShiftDays++;
             else if (cfg.category === 'Rawat Jalan') empRajalDays++;
             else if (cfg.category === 'Manajemen') empNormalDays++;
           } else {

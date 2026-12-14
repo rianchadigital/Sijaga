@@ -7,6 +7,8 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Copy,
+  MessageCircle,
   RotateCcw,
   Send,
   X,
@@ -20,6 +22,7 @@ import {
   LeaveRequestStatus,
   LeaveSettings,
   MonthSchedule,
+  PicWaContactsMap,
   ScheduleStore,
 } from '@/lib/types';
 import {
@@ -33,6 +36,12 @@ import {
   getEmployeeQuota,
   isLeaveCode,
 } from '@/lib/leave-utils';
+import {
+  buildLeaveRequestWhatsAppText,
+  buildLeaveRequestWhatsAppUrl,
+  formatWhatsAppDisplay,
+  getUnitPicContact,
+} from '@/lib/whatsapp-utils';
 
 interface LeaveRequestViewProps {
   isAdmin: boolean;
@@ -48,6 +57,7 @@ interface LeaveRequestViewProps {
   leaveQuotas: LeaveQuotaMap;
   leaveSettings: LeaveSettings;
   leaveRequests: LeaveRequest[];
+  picWaContacts: PicWaContactsMap;
   onSubmitRequest: (
     payload: Omit<LeaveRequest, 'id' | 'status' | 'createdAt'>
   ) => void;
@@ -91,6 +101,7 @@ export default function LeaveRequestView({
   leaveQuotas,
   leaveSettings,
   leaveRequests,
+  picWaContacts,
   onSubmitRequest,
   onApproveRequest,
   onRejectRequest,
@@ -119,6 +130,9 @@ export default function LeaveRequestView({
   const [submittedNotice, setSubmittedNotice] = React.useState<string | null>(
     null
   );
+  const [lastSubmittedRequest, setLastSubmittedRequest] =
+    React.useState<LeaveRequest | null>(null);
+  const [copiedWaText, setCopiedWaText] = React.useState(false);
 
   // Per-request validator note draft
   const [noteDrafts, setNoteDrafts] = React.useState<Record<string, string>>(
@@ -249,7 +263,7 @@ export default function LeaveRequestView({
       return;
     }
 
-    onSubmitRequest({
+    const requestPayload: Omit<LeaveRequest, 'id' | 'status' | 'createdAt'> = {
       employeeId: selectedEmployee.id,
       employeeName: selectedEmployee.nama,
       employeeNip: selectedEmployee.nip,
@@ -263,13 +277,32 @@ export default function LeaveRequestView({
       totalDays: computedDates.dates.length,
       reason: reason.trim(),
       contactPhone: contactPhone.trim(),
-    });
+    };
 
+    onSubmitRequest(requestPayload);
+
+    setLastSubmittedRequest({
+      ...requestPayload,
+      id: `preview-${Date.now()}`,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    setCopiedWaText(false);
     setSubmittedNotice(
       `Permohonan ${leaveCode} atas nama ${selectedEmployee.nama} (${computedDates.dates.length} hari) berhasil dikirim dan menunggu validasi PIC/Pimpinan.`
     );
     setReason('');
     setContactPhone('');
+  };
+
+  const handleCopyWaMessage = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedWaText(true);
+      setTimeout(() => setCopiedWaText(false), 2000);
+    } catch {
+      setCopiedWaText(false);
+    }
   };
 
   // Filter leave requests for list / validation queue
@@ -376,36 +409,62 @@ export default function LeaveRequestView({
         </div>
 
         {/* Selected Employee Info & Quota Strip */}
-        {selectedEmployee && selectedEmpBalance && (
-          <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="font-semibold text-slate-900">
-                {selectedEmployee.nama}
+        {selectedEmployee && selectedEmpBalance && (() => {
+          const selectedUnitPic = getUnitPicContact(
+            picWaContacts,
+            selectedEmployee.tempatTugas
+          );
+          return (
+            <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">
+                  {selectedEmployee.nama}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  NIP {selectedEmployee.nip} · {selectedEmployee.tempatTugas} ·{' '}
+                  {selectedEmployee.jadwalJamKerja} ·{' '}
+                  {selectedEmployee.statusKepegawaian}
+                </div>
+                <div className="text-[11px] text-emerald-800 mt-1 flex items-center gap-1.5">
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  {selectedUnitPic?.waNumber ? (
+                    <span>
+                      Tujuan WA PIC Unit:{' '}
+                      <strong>
+                        {selectedUnitPic.picName ||
+                          `PIC ${getShortFacilityName(selectedEmployee.tempatTugas)}`}
+                      </strong>{' '}
+                      <span className="font-mono">
+                        ({formatWhatsAppDisplay(selectedUnitPic.waNumber)})
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">
+                      Notifikasi WA siap dikirim ke PIC{' '}
+                      {getShortFacilityName(selectedEmployee.tempatTugas)} setelah formulir dikirim.
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                NIP {selectedEmployee.nip} · {selectedEmployee.tempatTugas} ·{' '}
-                {selectedEmployee.jadwalJamKerja} ·{' '}
-                {selectedEmployee.statusKepegawaian}
+              <div className="text-right font-mono tabular-nums shrink-0">
+                <div className="text-[11px] text-slate-500">
+                  Sisa Hak Cuti {selectedEmpBalance.year}
+                </div>
+                <div
+                  className={`text-sm font-semibold ${
+                    selectedEmpBalance.remaining <= 0
+                      ? 'text-red-700'
+                      : selectedEmpBalance.remaining <= 3
+                        ? 'text-amber-700'
+                        : 'text-teal-800'
+                  }`}
+                >
+                  {selectedEmpBalance.remaining} / {selectedEmpBalance.quota} hari
+                </div>
               </div>
             </div>
-            <div className="text-right font-mono tabular-nums shrink-0">
-              <div className="text-[11px] text-slate-500">
-                Sisa Hak Cuti {selectedEmpBalance.year}
-              </div>
-              <div
-                className={`text-sm font-semibold ${
-                  selectedEmpBalance.remaining <= 0
-                    ? 'text-red-700'
-                    : selectedEmpBalance.remaining <= 3
-                      ? 'text-amber-700'
-                      : 'text-teal-800'
-                }`}
-              >
-                {selectedEmpBalance.remaining} / {selectedEmpBalance.quota} hari
-              </div>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Leave Type & Date Range */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -574,10 +633,85 @@ export default function LeaveRequestView({
         {submittedNotice && (
           <div
             role="status"
-            className="p-3 bg-teal-50 border border-teal-200 rounded-lg text-teal-900 flex items-center gap-2 font-medium"
+            className="p-4 bg-teal-50 border border-teal-200 rounded-xl text-teal-950 space-y-3"
           >
-            <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
-            <span>{submittedNotice}</span>
+            <div className="flex items-start gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+              <span>{submittedNotice}</span>
+            </div>
+
+            {lastSubmittedRequest && (() => {
+              const picContact = getUnitPicContact(
+                picWaContacts,
+                lastSubmittedRequest.tempatTugas
+              );
+              const waText = buildLeaveRequestWhatsAppText(
+                lastSubmittedRequest,
+                picContact
+              );
+              const waUrl = buildLeaveRequestWhatsAppUrl(
+                picContact?.waNumber,
+                waText
+              );
+              const unitShort = getShortFacilityName(
+                lastSubmittedRequest.tempatTugas
+              );
+
+              return (
+                <div className="pt-2.5 border-t border-teal-200/80 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>
+                        Kirim WhatsApp ke{' '}
+                        {picContact?.picName?.trim()
+                          ? `${picContact.picName.trim()} (${unitShort})`
+                          : `PIC ${unitShort}`}
+                      </span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWaMessage(waText)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-teal-900 bg-white border border-teal-200 rounded-lg hover:bg-teal-100/50 transition-colors whitespace-nowrap"
+                    >
+                      {copiedWaText ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Pesan WA Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Salin Format Pesan WA</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {picContact?.waNumber ? (
+                    <div className="text-[11px] text-teal-800">
+                      Nomor PIC unit terdaftar:{' '}
+                      <span className="font-mono font-semibold">
+                        {formatWhatsAppDisplay(picContact.waNumber)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-amber-800">
+                      Nomor WhatsApp PIC {unitShort} belum diatur oleh Admin — tombol di atas akan membuka WhatsApp agar Anda dapat memilih kontak PIC unit secara langsung dengan format pesan yang sudah terisi.
+                    </div>
+                  )}
+
+                  <pre className="p-3 bg-white border border-teal-200/80 rounded-lg text-[11px] leading-relaxed text-slate-700 whitespace-pre-wrap font-sans max-h-48 overflow-y-auto">
+                    {waText}
+                  </pre>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -758,6 +892,40 @@ export default function LeaveRequestView({
                       {req.validatorNote}
                     </div>
                   )}
+
+                  {(() => {
+                    const reqPic = getUnitPicContact(
+                      picWaContacts,
+                      req.tempatTugas
+                    );
+                    const reqWaText = buildLeaveRequestWhatsAppText(
+                      req,
+                      reqPic
+                    );
+                    const reqWaUrl = buildLeaveRequestWhatsAppUrl(
+                      reqPic?.waNumber,
+                      reqWaText
+                    );
+                    const reqUnitShort = getShortFacilityName(req.tempatTugas);
+                    return (
+                      <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                        <a
+                          href={reqWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>
+                            Kirim WA ke{' '}
+                            {reqPic?.picName?.trim()
+                              ? reqPic.picName.trim()
+                              : `PIC ${reqUnitShort}`}
+                          </span>
+                        </a>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Right: Admin / PIC Validation Controls */}

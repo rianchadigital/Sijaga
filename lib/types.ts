@@ -19,7 +19,12 @@ export interface Employee {
   nip: string;
 }
 
-export type ShiftCategory = 'Shift' | 'Rawat Jalan' | 'Manajemen' | 'Libur & Cuti';
+export type ShiftCategory =
+  | 'Shift'
+  | 'Rawat Jalan'
+  | 'Manajemen'
+  | 'PJLP'
+  | 'Libur & Cuti';
 
 export type ShiftColorTone =
   | 'red'
@@ -35,7 +40,10 @@ export type ShiftColorTone =
   | 'emerald'
   | 'green'
   | 'lime'
-  | 'cyan';
+  | 'cyan'
+  | 'fuchsia'
+  | 'yellow'
+  | 'zinc';
 
 export interface ShiftCodeConfig {
   code: string;
@@ -133,6 +141,13 @@ export interface SpreadsheetDbConfig {
   gasLastSyncSummary?: string;
   gasSpreadsheetName?: string;
 }
+
+export interface PicWaContact {
+  picName: string;
+  waNumber: string;
+}
+
+export type PicWaContactsMap = Record<string, PicWaContact>;
 
 export interface FilterState {
   year: number;
