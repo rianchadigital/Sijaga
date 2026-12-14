@@ -1,4 +1,4 @@
-export type JadwalGroup = 'Manajemen' | 'Rajal' | 'TIM A' | 'TIM B' | string;
+export type JadwalGroup = 'Manajemen' | 'Rajal' | 'TIM A' | 'TIM B' | 'PJLP' | string;
 
 export type StatusKepegawaian =
   | 'PNS'

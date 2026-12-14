@@ -412,14 +412,18 @@ function getStatusPayload_() {
 function pullAllDatabase_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var employees = readTableObjects_(ss.getSheetByName(SHEET_NAMES.PEGAWAI)).map(function (r) {
+    var jab = String(r.jabatan || '');
+    var statusPeg = String(r.statusKepegawaian || 'PNS');
+    var rawJadwal = String(r.jadwalJamKerja || '').trim();
+    var isPjlp = statusPeg.toUpperCase() === 'PJLP' || jab.toUpperCase().indexOf('PJLP') === 0;
     return {
       id: String(r.id || ''),
       no: Number(r.no) || 0,
       nama: String(r.nama || ''),
       tempatTugas: String(r.tempatTugas || ''),
-      jabatan: String(r.jabatan || ''),
-      jadwalJamKerja: String(r.jadwalJamKerja || 'Manajemen'),
-      statusKepegawaian: String(r.statusKepegawaian || 'PNS'),
+      jabatan: jab,
+      jadwalJamKerja: rawJadwal || (isPjlp ? 'PJLP' : 'Manajemen'),
+      statusKepegawaian: statusPeg,
       nip: String(r.nip || ''),
     };
   }).filter(function (e) { return e.id && e.nama; });

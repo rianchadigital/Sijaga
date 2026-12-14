@@ -19,12 +19,14 @@ import {
 } from '@/lib/types';
 import {
   DEFAULT_HOLIDAYS,
+  DEFAULT_JADWAL_GROUPS,
   DEFAULT_SHIFT_CODES,
   generateEmployeeMonthSchedule,
   generateMonthScheduleForEmployees,
   getDaysInMonth,
   getMonthKey,
   INDONESIAN_MONTHS,
+  sortJadwalGroups,
 } from '@/lib/schedule-defaults';
 import {
   exportLeaveRecapToCsv,
@@ -557,21 +559,21 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [leaveRequests]
   );
 
-  // Distinct filter options derived from live employee roster
+  // Distinct filter options derived from live employee roster + canonical schedule groups (incl. PJLP)
   const { facilities, jadwalGroups, statuses, jabatans } = React.useMemo(() => {
     const facSet = new Set<string>();
-    const grpSet = new Set<string>();
+    const grpSet = new Set<string>(DEFAULT_JADWAL_GROUPS);
     const stSet = new Set<string>();
     const jabSet = new Set<string>();
     for (const e of employees) {
       if (e.tempatTugas) facSet.add(e.tempatTugas);
-      if (e.jadwalJamKerja) grpSet.add(e.jadwalJamKerja);
+      if (e.jadwalJamKerja) grpSet.add(e.jadwalJamKerja.trim());
       if (e.statusKepegawaian) stSet.add(e.statusKepegawaian);
       if (e.jabatan) jabSet.add(e.jabatan);
     }
     return {
       facilities: Array.from(facSet).sort(),
-      jadwalGroups: Array.from(grpSet),
+      jadwalGroups: sortJadwalGroups(grpSet),
       statuses: Array.from(stSet),
       jabatans: Array.from(jabSet).sort(),
     };
@@ -1661,6 +1663,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         selectedFacility={filters.tempatTugas}
         onQuickFilterFacility={(fac) => {
           handlePatchFilters({ tempatTugas: fac });
+          if (activeTab === 'settings') setActiveTab('sheet');
+        }}
+        selectedJadwalGroup={filters.jadwalJamKerja}
+        onQuickFilterJadwalGroup={(grp) => {
+          handlePatchFilters({ jadwalJamKerja: grp });
           if (activeTab === 'settings') setActiveTab('sheet');
         }}
         leaveCountThisMonth={leaveCountThisMonth}

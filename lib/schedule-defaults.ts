@@ -31,6 +31,35 @@ export const INDONESIAN_DAY_SHORT = [
   'Sab',
 ] as const;
 
+export const DEFAULT_JADWAL_GROUPS = [
+  'Manajemen',
+  'Rajal',
+  'TIM A',
+  'TIM B',
+  'PJLP',
+] as const;
+
+export function sortJadwalGroups(groups: Iterable<string>): string[] {
+  const unique = Array.from(
+    new Set(
+      Array.from(groups)
+        .map((g) => g.trim())
+        .filter(Boolean)
+    )
+  );
+  const order = new Map<string, number>(
+    DEFAULT_JADWAL_GROUPS.map((g, idx) => [g.toUpperCase(), idx])
+  );
+  return unique.sort((a, b) => {
+    const ia = order.get(a.toUpperCase());
+    const ib = order.get(b.toUpperCase());
+    if (ia !== undefined && ib !== undefined) return ia - ib;
+    if (ia !== undefined) return -1;
+    if (ib !== undefined) return 1;
+    return a.localeCompare(b, 'id');
+  });
+}
+
 export const DEFAULT_SHIFT_CODES: ShiftCodeConfig[] = [
   {
     code: 'P1',
@@ -328,7 +357,7 @@ export const TONE_STYLES: Record<
 
 /**
  * Generates a realistic, deterministic schedule row for an employee for a given month
- * based on their JADWAL JAM KERJA group (Manajemen, Rajal, TIM A, TIM B).
+ * based on their JADWAL JAM KERJA group (Manajemen, Rajal, TIM A, TIM B, PJLP).
  */
 export function generateEmployeeMonthSchedule(
   emp: Employee,
@@ -356,7 +385,7 @@ export function generateEmployeeMonthSchedule(
     const isWeekend = dow === 0 || dow === 6;
 
     if (isHoliday || isWeekend) {
-      if (group === 'MANAJEMEN' || group === 'RAJAL') {
+      if (group === 'MANAJEMEN' || group === 'RAJAL' || group === 'PJLP') {
         row[day] = 'OFF';
         continue;
       }
@@ -365,7 +394,7 @@ export function generateEmployeeMonthSchedule(
       continue;
     }
 
-    if (group === 'MANAJEMEN') {
+    if (group === 'MANAJEMEN' || group === 'PJLP') {
       // Senin–Kamis: Normal, Jumat: Normal J
       if (dow === 5) {
         row[day] = 'Normal J';

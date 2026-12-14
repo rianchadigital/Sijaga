@@ -14,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { ActiveTab, AdminAccount, Employee } from '@/lib/types';
-import { getShortFacilityName } from '@/lib/schedule-defaults';
+import {
+  DEFAULT_JADWAL_GROUPS,
+  getShortFacilityName,
+  sortJadwalGroups,
+} from '@/lib/schedule-defaults';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -22,6 +26,8 @@ interface SidebarProps {
   employees: Employee[];
   selectedFacility: string;
   onQuickFilterFacility: (facility: string) => void;
+  selectedJadwalGroup: string;
+  onQuickFilterJadwalGroup: (group: string) => void;
   leaveCountThisMonth: number;
   pendingLeaveCount: number;
   isAdmin: boolean;
@@ -86,6 +92,8 @@ export default function Sidebar({
   employees,
   selectedFacility,
   onQuickFilterFacility,
+  selectedJadwalGroup,
+  onQuickFilterJadwalGroup,
   leaveCountThisMonth,
   pendingLeaveCount,
   isAdmin,
@@ -112,10 +120,16 @@ export default function Sidebar({
 
   const groupCounts = React.useMemo(() => {
     const map = new Map<string, number>();
-    for (const emp of employees) {
-      map.set(emp.jadwalJamKerja, (map.get(emp.jadwalJamKerja) || 0) + 1);
+    for (const g of DEFAULT_JADWAL_GROUPS) {
+      map.set(g, 0);
     }
-    return Array.from(map.entries());
+    for (const emp of employees) {
+      const grp = (emp.jadwalJamKerja || '').trim();
+      if (!grp) continue;
+      map.set(grp, (map.get(grp) || 0) + 1);
+    }
+    const orderedKeys = sortJadwalGroups(map.keys());
+    return orderedKeys.map((g) => [g, map.get(g) || 0] as [string, number]);
   }, [employees]);
 
   const handleFooterSecretTap = () => {
@@ -268,23 +282,54 @@ export default function Sidebar({
           })}
         </div>
 
-        {/* Group Summary */}
+        {/* Interactive Group Summary (Status Jam Kerja / Kelompok Jadwal) */}
         <div className="mt-6 pt-4 border-t border-slate-100">
           <div className="text-xs font-semibold text-slate-500 mb-2 px-1">
             Ringkasan Kelompok Jadwal
           </div>
-          <div className="space-y-1.5 px-1">
-            {groupCounts.map(([group, count]) => (
-              <div
-                key={group}
-                className="flex items-center justify-between text-xs text-slate-600"
-              >
-                <span className="truncate">{group}</span>
-                <span className="font-mono tabular-nums text-slate-900 font-medium">
-                  {count}
-                </span>
-              </div>
-            ))}
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onQuickFilterJadwalGroup('');
+                onCloseMobile();
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                selectedJadwalGroup === ''
+                  ? 'bg-slate-100 text-slate-900 font-semibold'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <span className="truncate">Semua Kelompok</span>
+              <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                {employees.length}
+              </span>
+            </button>
+
+            {groupCounts.map(([group, count]) => {
+              const active = selectedJadwalGroup === group;
+              return (
+                <button
+                  key={group}
+                  type="button"
+                  onClick={() => {
+                    onQuickFilterJadwalGroup(active ? '' : group);
+                    onCloseMobile();
+                  }}
+                  title={`Filter Status Jam Kerja: ${group}`}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                    active
+                      ? 'bg-teal-50 text-teal-900 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="truncate">{group}</span>
+                  <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
