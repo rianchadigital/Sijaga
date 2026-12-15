@@ -253,42 +253,10 @@ export const DEFAULT_SHIFT_CODES: ShiftCodeConfig[] = [
 export const PJLP_DEFAULT_SHIFT_CODES: ShiftCodeConfig[] =
   DEFAULT_SHIFT_CODES.filter((item) => item.category === 'PJLP');
 
-export const DEFAULT_HOLIDAYS: HolidayItem[] = [
-  // 2026
-  { date: '2026-01-01', name: 'Tahun Baru 2026 Masehi' },
-  { date: '2026-01-16', name: 'Isra Mikraj Nabi Muhammad SAW' },
-  { date: '2026-02-17', name: 'Tahun Baru Imlek 2577' },
-  { date: '2026-03-19', name: 'Hari Suci Nyepi' },
-  { date: '2026-03-20', name: 'Hari Raya Idul Fitri 1447 H' },
-  { date: '2026-03-21', name: 'Hari Raya Idul Fitri 1447 H' },
-  { date: '2026-04-03', name: 'Wafat Yesus Kristus' },
-  { date: '2026-05-01', name: 'Hari Buruh Internasional' },
-  { date: '2026-05-14', name: 'Kenaikan Yesus Kristus' },
-  { date: '2026-05-27', name: 'Hari Raya Idul Adha 1447 H' },
-  { date: '2026-05-31', name: 'Hari Raya Waisak 2570' },
-  { date: '2026-06-01', name: 'Hari Lahir Pancasila' },
-  { date: '2026-06-16', name: 'Tahun Baru Islam 1448 H' },
-  { date: '2026-08-17', name: 'Hari Kemerdekaan RI' },
-  { date: '2026-08-25', name: 'Maulid Nabi Muhammad SAW' },
-  { date: '2026-12-25', name: 'Hari Raya Natal' },
-  // 2027
-  { date: '2027-01-01', name: 'Tahun Baru 2027 Masehi' },
-  { date: '2027-01-05', name: 'Isra Mikraj Nabi Muhammad SAW' },
-  { date: '2027-02-06', name: 'Tahun Baru Imlek 2578' },
-  { date: '2027-03-09', name: 'Hari Suci Nyepi' },
-  { date: '2027-03-10', name: 'Hari Raya Idul Fitri 1448 H' },
-  { date: '2027-03-11', name: 'Hari Raya Idul Fitri 1448 H' },
-  { date: '2027-03-26', name: 'Wafat Yesus Kristus' },
-  { date: '2027-05-01', name: 'Hari Buruh Internasional' },
-  { date: '2027-05-06', name: 'Kenaikan Yesus Kristus' },
-  { date: '2027-05-17', name: 'Hari Raya Idul Adha 1448 H' },
-  { date: '2027-05-20', name: 'Hari Raya Waisak 2571' },
-  { date: '2027-06-01', name: 'Hari Lahir Pancasila' },
-  { date: '2027-06-06', name: 'Tahun Baru Islam 1449 H' },
-  { date: '2027-08-17', name: 'Hari Kemerdekaan RI' },
-  { date: '2027-08-15', name: 'Maulid Nabi Muhammad SAW' },
-  { date: '2027-12-25', name: 'Hari Raya Natal' },
-];
+// Hari libur nasional tidak di-hardcode sebagai default; seluruh tanggal libur
+// dikelola langsung melalui database (sheet DB_LIBUR_NASIONAL) agar saat dihapus
+// tidak muncul kembali.
+export const DEFAULT_HOLIDAYS: HolidayItem[] = [];
 
 export function getMonthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`;

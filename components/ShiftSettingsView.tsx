@@ -1113,31 +1113,41 @@ export default function ShiftSettingsView({
             </form>
 
             <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 text-xs">
-              {holidays.map((h) => (
-                <div
-                  key={h.date}
-                  className="px-5 py-2 flex items-center justify-between gap-3 hover:bg-slate-50/70"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono tabular-nums text-red-700 font-medium shrink-0">
-                      {h.date}
-                    </span>
-                    <span className="text-slate-700 truncate">{h.name}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateHolidays(
-                        holidays.filter((x) => x.date !== h.date)
-                      )
-                    }
-                    aria-label={`Hapus libur ${h.name}`}
-                    className="p-1 text-slate-400 hover:text-rose-600 rounded shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              {holidays.length === 0 ? (
+                <div className="px-5 py-6 text-center text-slate-500">
+                  Belum ada hari libur nasional di database. Tambahkan tanggal libur secara manual di atas atau langsung melalui sheet{' '}
+                  <span className="font-mono font-medium text-slate-700">
+                    DB_LIBUR_NASIONAL
+                  </span>
+                  .
                 </div>
-              ))}
+              ) : (
+                holidays.map((h) => (
+                  <div
+                    key={h.date}
+                    className="px-5 py-2 flex items-center justify-between gap-3 hover:bg-slate-50/70"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-mono tabular-nums text-red-700 font-medium shrink-0">
+                        {h.date}
+                      </span>
+                      <span className="text-slate-700 truncate">{h.name}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateHolidays(
+                          holidays.filter((x) => x.date !== h.date)
+                        )
+                      }
+                      aria-label={`Hapus libur ${h.name}`}
+                      className="p-1 text-slate-400 hover:text-rose-600 rounded shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </section>
         </div>
@@ -1266,7 +1276,19 @@ export default function ShiftSettingsView({
                 Manajemen Akun Pengguna, PIC &amp; Hak Akses Setting Jadwal ({adminAccounts.length})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Atur akun login setiap PIC unit, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Sandi bawaan 6 akun PIC unit: <span className="font-mono font-semibold text-slate-700">sijaga2026</span> (segera ubah demi keamanan).
+                Atur akun login Admin &amp; PIC unit, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Akun bawaan: Admin Utama{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  admin / pkmkss2026
+                </span>
+                , Pimpinan{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  pimpinan / pimpinan2026
+                </span>
+                , serta 6 akun PIC unit dengan sandi awal{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  sijaga2026
+                </span>{' '}
+                (segera ubah demi keamanan).
               </p>
             </div>
 

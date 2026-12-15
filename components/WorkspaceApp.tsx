@@ -241,7 +241,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             : pulled.shiftCodes
         );
       }
-      if (Array.isArray(pulled.holidays) && pulled.holidays.length > 0) {
+      if (Array.isArray(pulled.holidays)) {
         setHolidays(pulled.holidays);
       }
       if (pulled.leaveQuotas && typeof pulled.leaveQuotas === 'object') {
@@ -1025,6 +1025,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           return updated;
         });
         showToast('Hari libur nasional ditambahkan dan diset otomatis OFF.');
+      } else if (nextHolidays.length < holidays.length) {
+        showToast('Hari libur nasional dihapus dari database.');
       }
       scheduleGasPush(true);
     },

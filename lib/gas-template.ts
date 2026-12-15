@@ -86,7 +86,9 @@ function forceBumpVersionMenu() {
 /**
  * FUNGSI UTAMA SETUP DATABASE:
  * Membuat 7 sheet database lengkap dengan kolom header, freeze row,
- * lebar kolom, serta data bawaan Kode Shift & Libur Nasional jika masih kosong.
+ * lebar kolom, kode shift bawaan, serta akun default Admin & PIC di DB_ADMIN.
+ * Catatan: DB_LIBUR_NASIONAL dibiarkan kosong (hanya header) agar hari libur
+ * nasional dikelola murni dari database dan tidak muncul kembali saat dihapus.
  */
 function setupDatabase() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -227,15 +229,15 @@ function setupDatabase() {
     if (isNew && def.name === SHEET_NAMES.KODE_SHIFT) {
       seedDefaultShiftCodes_(sheet);
     }
-    if (isNew && def.name === SHEET_NAMES.LIBUR) {
-      seedDefaultHolidays_(sheet);
-    }
     if (isNew && def.name === SHEET_NAMES.PENGATURAN) {
       sheet.getRange(2, 1, 3, 3).setValues([
         ['leaveSettings', JSON.stringify({ defaultAnnualQuota: 12, maxConcurrentPct: 20 }), new Date().toISOString()],
         ['leaveQuotas', JSON.stringify({}), new Date().toISOString()],
         ['picWaContacts', JSON.stringify({}), new Date().toISOString()],
       ]);
+    }
+    if (def.name === SHEET_NAMES.ADMIN && sheet.getLastRow() <= 1) {
+      seedDefaultAdminAccounts_(sheet);
     }
   }
 
@@ -934,25 +936,50 @@ function seedDefaultShiftCodes_(sheet) {
   sheet.getRange(2, 1, defaults.length, defaults[0].length).setValues(defaults);
 }
 
-function seedDefaultHolidays_(sheet) {
+function hashPasswordGas_(password) {
+  var salted = 'pkm_kss_auth_v1::' + String(password || '');
+  var raw = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    salted,
+    Utilities.Charset.UTF_8
+  );
+  var hex = '';
+  for (var i = 0; i < raw.length; i++) {
+    var b = raw[i];
+    if (b < 0) b += 256;
+    var h = b.toString(16);
+    hex += (h.length === 1 ? '0' : '') + h;
+  }
+  return hex;
+}
+
+/**
+ * Mengisi user default Admin Utama, Pimpinan, dan 6 PIC Validasi Unit Kerja
+ * ke sheet DB_ADMIN saat pertama kali setup (hanya jika DB_ADMIN masih kosong).
+ * Kredensial bawaan:
+ *  - admin          / pkmkss2026   (Admin Utama)
+ *  - pimpinan       / pimpinan2026 (Kepala Puskesmas / Pimpinan)
+ *  - pic_ukm        / sijaga2026   (PIC UKM: Ns. Budiman, S. Kep)
+ *  - pic_ukp        / sijaga2026   (PIC UKP: dr. Dedy Hari Irawan)
+ *  - pic_admen      / sijaga2026   (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
+ *  - pic_pari       / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
+ *  - pic_lancang    / sijaga2026   (PIC Pustu Lancang: dr. Markus)
+ *  - pic_untungjawa / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ */
+function seedDefaultAdminAccounts_(sheet) {
+  var adminHash = hashPasswordGas_('pkmkss2026');
+  var pimpinanHash = hashPasswordGas_('pimpinan2026');
+  var picHash = hashPasswordGas_('sijaga2026');
   var defaults = [
-    ['2026-01-01', 'Tahun Baru 2026 Masehi'],
-    ['2026-01-16', 'Isra Mikraj Nabi Muhammad SAW'],
-    ['2026-02-17', 'Tahun Baru Imlek 2577 Kongzili'],
-    ['2026-03-19', 'Hari Suci Nyepi'],
-    ['2026-03-21', 'Hari Raya Idul Fitri 1447 H'],
-    ['2026-03-22', 'Hari Raya Idul Fitri 1447 H (Hari ke-2)'],
-    ['2026-04-03', 'Wafat Yesus Kristus'],
-    ['2026-05-01', 'Hari Buruh Internasional'],
-    ['2026-05-14', 'Kenaikan Yesus Kristus'],
-    ['2026-05-27', 'Hari Raya Idul Adha 1447 H'],
-    ['2026-05-31', 'Hari Raya Waisak 2570 BE'],
-    ['2026-06-01', 'Hari Lahir Pancasila'],
-    ['2026-06-16', 'Tahun Baru Islam 1448 H'],
-    ['2026-08-17', 'Hari Kemerdekaan Republik Indonesia'],
-    ['2026-08-25', 'Maulid Nabi Muhammad SAW'],
-    ['2026-12-25', 'Hari Raya Natal'],
+    ['adm-1', 'admin', 'Saeful Muslimin, SKM', 'Admin Utama / Kasubbag TU', adminHash, 'superadmin', '[]', true, true, true, "'"],
+    ['adm-2', 'pimpinan', 'dr. Ignatius Dendy Purnama', 'Kepala Puskesmas / Pimpinan', pimpinanHash, 'superadmin', '[]', true, true, true, "'"],
+    ['pic-1', 'pic_ukm', 'Ns. Budiman, S. Kep', 'PIC Validasi UKM', picHash, 'pic', '["UKM"]', true, true, false, "'"],
+    ['pic-2', 'pic_ukp', 'dr. Dedy Hari Irawan', 'PIC Validasi UKP', picHash, 'pic', '["UKP"]', true, true, false, "'"],
+    ['pic-3', 'pic_admen', 'Pipit Apriyani, A. Md, Kep', 'PIC Validasi ADMEN', picHash, 'pic', '["ADMEN"]', true, true, false, "'"],
+    ['pic-4', 'pic_pari', 'dr. Rahma Qonita', 'PIC Pustu Pulau Pari', picHash, 'pic', '["Pustu Pari"]', true, true, false, "'"],
+    ['pic-5', 'pic_lancang', 'dr. Markus', 'PIC Pustu Pulau Lancang', picHash, 'pic', '["Pustu Lancang"]', true, true, false, "'"],
+    ['pic-6', 'pic_untungjawa', 'drg. Randy Oknelis', 'PIC Pustu Pulau Untung Jawa', picHash, 'pic', '["Pustu Untung Jawa"]', true, true, false, "'"],
   ];
-  sheet.getRange(2, 1, defaults.length, 2).setValues(defaults);
+  sheet.getRange(2, 1, defaults.length, defaults[0].length).setValues(defaults);
 }
 `;

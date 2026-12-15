@@ -95,19 +95,49 @@ export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
 }
 
 /**
- * Merges remote DB_ADMIN rows with default PIC accounts so older spreadsheets
- * automatically gain the 6 unit PIC accounts without overwriting customized accounts.
+ * Merges remote DB_ADMIN rows with default accounts:
+ * - If remote DB_ADMIN is empty, falls back to all defaults (admin, pimpinan, 6 PICs).
+ * - If remote DB_ADMIN is from a legacy 5-column sheet (no `role` field yet), appends missing default PICs.
+ * - Otherwise preserves exact remote DB_ADMIN accounts (so deleted accounts stay deleted),
+ *   while guaranteeing at least one superadmin account remains available.
  */
 export function mergeAdminAccountsWithDefaults(
   remote: AdminAccount[],
   defaults: AdminAccount[]
 ): AdminAccount[] {
+  if (!Array.isArray(remote) || remote.length === 0) {
+    return defaults;
+  }
+  const hasExplicitRoleSchema = remote.some(
+    (a) => a.role === 'superadmin' || a.role === 'pic'
+  );
   const normalizedRemote = remote.map(normalizeAdminAccount);
-  const existingUsers = new Set(
-    normalizedRemote.map((a) => a.username.trim().toLowerCase())
+
+  if (!hasExplicitRoleSchema) {
+    const existingUsers = new Set(
+      normalizedRemote.map((a) => a.username.trim().toLowerCase())
+    );
+    const missingDefaults = defaults.filter(
+      (d) => !existingUsers.has(d.username.trim().toLowerCase())
+    );
+    return [...normalizedRemote, ...missingDefaults];
+  }
+
+  const hasSuperAdmin = normalizedRemote.some(
+    (a) => a.role === 'superadmin' || a.canManageUsers
   );
-  const missingDefaults = defaults.filter(
-    (d) => !existingUsers.has(d.username.trim().toLowerCase())
-  );
-  return [...normalizedRemote, ...missingDefaults];
+  if (!hasSuperAdmin && defaults.length > 0) {
+    const defaultAdmin = defaults[0];
+    if (
+      !normalizedRemote.some(
+        (a) =>
+          a.username.trim().toLowerCase() ===
+          defaultAdmin.username.trim().toLowerCase()
+      )
+    ) {
+      return [defaultAdmin, ...normalizedRemote];
+    }
+  }
+
+  return normalizedRemote;
 }
