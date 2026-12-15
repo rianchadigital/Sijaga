@@ -17,6 +17,7 @@ export interface Employee {
   jadwalJamKerja: JadwalGroup;
   statusKepegawaian: StatusKepegawaian;
   nip: string;
+  validasiUnitKerja: string;
 }
 
 export type ShiftCategory =
@@ -103,6 +104,7 @@ export interface LeaveRequest {
   employeeName: string;
   employeeNip: string;
   tempatTugas: string;
+  validasiUnitKerja?: string;
   jadwalJamKerja: string;
   statusKepegawaian: string;
   leaveCode: 'CT' | 'IZIN';
@@ -121,12 +123,20 @@ export interface LeaveRequest {
   validatorNote?: string;
 }
 
+export type AdminRole = 'superadmin' | 'pic';
+
 export interface AdminAccount {
   id: string;
   username: string;
   displayName: string;
   roleTitle: string;
   passwordHash: string;
+  role?: AdminRole;
+  assignedUnits?: string[]; // Validation units this PIC validates (empty/all for superadmin)
+  canEditSchedule?: boolean;
+  canValidateLeave?: boolean;
+  canManageUsers?: boolean;
+  waNumber?: string;
 }
 
 export interface SpreadsheetDbConfig {

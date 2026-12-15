@@ -1,5 +1,10 @@
-import { LeaveRequest, PicWaContact, PicWaContactsMap } from './types';
-import { getShortFacilityName, INDONESIAN_MONTHS } from './schedule-defaults';
+import { AdminAccount, Employee, LeaveRequest, PicWaContact, PicWaContactsMap } from './types';
+import { INDONESIAN_MONTHS } from './schedule-defaults';
+import {
+  normalizeValidationUnit,
+  resolvePicForValidationUnit,
+  ValidationUnit,
+} from './validation-units';
 
 /**
  * Normalizes an Indonesian phone number for wa.me links.
@@ -27,21 +32,45 @@ export function formatWhatsAppDisplay(raw: string): string {
 }
 
 /**
- * Looks up the unit PIC WhatsApp contact for a given Tempat Tugas.
+ * Resolves the Validation Unit and PIC contact (name + WA number) for a leave request.
+ */
+export function resolveLeaveRequestPic(
+  req: Pick<
+    LeaveRequest,
+    'validasiUnitKerja' | 'tempatTugas' | 'jadwalJamKerja' | 'statusKepegawaian'
+  >,
+  employee: Employee | undefined,
+  picWaContacts: PicWaContactsMap,
+  adminAccounts?: AdminAccount[]
+): { unit: ValidationUnit; picName: string; waNumber: string } {
+  const unit = normalizeValidationUnit(
+    req.validasiUnitKerja || employee?.validasiUnitKerja,
+    {
+      tempatTugas: employee?.tempatTugas || req.tempatTugas,
+      jabatan: employee?.jabatan || '',
+      jadwalJamKerja: employee?.jadwalJamKerja || req.jadwalJamKerja,
+      statusKepegawaian: employee?.statusKepegawaian || req.statusKepegawaian,
+    }
+  );
+  return resolvePicForValidationUnit(unit, picWaContacts, adminAccounts);
+}
+
+/**
+ * Legacy helper kept for direct unit/facility lookup.
  */
 export function getUnitPicContact(
   picWaContacts: PicWaContactsMap,
-  tempatTugas: string
+  key: string
 ): PicWaContact | null {
-  if (!tempatTugas || !picWaContacts) return null;
-  const direct = picWaContacts[tempatTugas];
+  if (!key || !picWaContacts) return null;
+  const direct = picWaContacts[key];
   if (direct && (direct.picName.trim() || direct.waNumber.trim())) {
     return direct;
   }
-  const targetLower = tempatTugas.trim().toLowerCase();
-  for (const [key, val] of Object.entries(picWaContacts)) {
+  const targetLower = key.trim().toLowerCase();
+  for (const [k, val] of Object.entries(picWaContacts)) {
     if (
-      key.trim().toLowerCase() === targetLower &&
+      k.trim().toLowerCase() === targetLower &&
       (val.picName.trim() || val.waNumber.trim())
     ) {
       return val;
@@ -61,16 +90,14 @@ function formatIsoDateId(iso: string): string {
 
 /**
  * Builds a structured Indonesian WhatsApp notification message for a leave request
- * addressed to the PIC of the employee's assigned workplace (Tempat Tugas).
+ * addressed to the authoritative Validation Unit PIC (UKM, UKP, ADMEN, Pustu Pari,
+ * Pustu Lancang, or Pustu Untung Jawa).
  */
 export function buildLeaveRequestWhatsAppText(
   req: LeaveRequest,
-  picContact?: PicWaContact | null
+  picInfo: { unit: string; picName: string }
 ): string {
-  const unitShort = getShortFacilityName(req.tempatTugas);
-  const picGreeting = picContact?.picName?.trim()
-    ? `${picContact.picName.trim()} (PIC ${unitShort})`
-    : `PIC Kepegawaian ${unitShort}`;
+  const picGreeting = `${picInfo.picName} (PIC ${picInfo.unit})`;
 
   const leaveLabel =
     req.leaveCode === 'IZIN' ? 'IZIN — Izin Resmi' : 'CT — Cuti Tahunan';
@@ -82,7 +109,9 @@ export function buildLeaveRequestWhatsAppText(
 
   const dateList =
     req.dates && req.dates.length > 0
-      ? req.dates.map((d) => `${d.day} ${INDONESIAN_MONTHS[d.month - 1]} ${d.year}`).join(', ')
+      ? req.dates
+          .map((d) => `${d.day} ${INDONESIAN_MONTHS[d.month - 1]} ${d.year}`)
+          .join(', ')
       : dateRange;
 
   const lines = [
@@ -94,6 +123,7 @@ export function buildLeaveRequestWhatsAppText(
     '',
     `• *Nama Pegawai* : ${req.employeeName}`,
     `• *NIP / ID* : ${req.employeeNip || '-'}`,
+    `• *Unit Validasi* : ${picInfo.unit}`,
     `• *Tempat Tugas* : ${req.tempatTugas}`,
     `• *Kelompok / Status* : ${req.jadwalJamKerja} (${req.statusKepegawaian})`,
     `• *Jenis Permohonan* : ${leaveLabel}`,

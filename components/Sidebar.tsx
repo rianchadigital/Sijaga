@@ -19,6 +19,10 @@ import {
   getShortFacilityName,
   sortJadwalGroups,
 } from '@/lib/schedule-defaults';
+import {
+  canAccountEditSchedule,
+  normalizeJadwalGroup,
+} from '@/lib/validation-units';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -31,6 +35,7 @@ interface SidebarProps {
   leaveCountThisMonth: number;
   pendingLeaveCount: number;
   isAdmin: boolean;
+  canManageUsers: boolean;
   currentAdmin: AdminAccount | null;
   onSecretAdminTrigger: () => void;
   mobileOpen: boolean;
@@ -43,6 +48,7 @@ interface NavItemDef {
   adminLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   adminOnly?: boolean;
+  managerOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItemDef[] = [
@@ -83,6 +89,7 @@ const NAV_ITEMS: NavItemDef[] = [
     label: 'Pengaturan & Database',
     icon: SlidersHorizontal,
     adminOnly: true,
+    managerOnly: true,
   },
 ];
 
@@ -97,6 +104,7 @@ export default function Sidebar({
   leaveCountThisMonth,
   pendingLeaveCount,
   isAdmin,
+  canManageUsers,
   currentAdmin,
   onSecretAdminTrigger,
   mobileOpen,
@@ -106,8 +114,13 @@ export default function Sidebar({
   const secretTapLastTimeRef = React.useRef(0);
 
   const visibleNavItems = React.useMemo(
-    () => NAV_ITEMS.filter((item) => isAdmin || !item.adminOnly),
-    [isAdmin]
+    () =>
+      NAV_ITEMS.filter((item) => {
+        if (item.managerOnly && !canManageUsers) return false;
+        if (item.adminOnly && !isAdmin) return false;
+        return true;
+      }),
+    [isAdmin, canManageUsers]
   );
 
   const facilityCounts = React.useMemo(() => {
@@ -124,7 +137,7 @@ export default function Sidebar({
       map.set(g, 0);
     }
     for (const emp of employees) {
-      const grp = (emp.jadwalJamKerja || '').trim();
+      const grp = normalizeJadwalGroup(emp.jadwalJamKerja, emp);
       if (!grp) continue;
       map.set(grp, (map.get(grp) || 0) + 1);
     }
@@ -343,6 +356,11 @@ export default function Sidebar({
             </div>
             <div className="text-[10.5px] text-slate-500 truncate">
               {currentAdmin.roleTitle}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate mt-0.5">
+              {canAccountEditSchedule(currentAdmin)
+                ? 'Akses: Setting Jadwal & Validasi'
+                : 'Akses: Validasi Cuti (Jadwal Lihat Saja)'}
             </div>
           </div>
         )}

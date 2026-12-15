@@ -1,0 +1,355 @@
+import { AdminAccount, Employee, PicWaContactsMap } from './types';
+
+export const VALIDATION_UNITS = [
+  'UKM',
+  'UKP',
+  'ADMEN',
+  'Pustu Pari',
+  'Pustu Lancang',
+  'Pustu Untung Jawa',
+] as const;
+
+export type ValidationUnit = (typeof VALIDATION_UNITS)[number];
+
+export interface DefaultUnitPicDef {
+  unit: ValidationUnit;
+  picName: string;
+  defaultUsername: string;
+  roleTitle: string;
+  description: string;
+}
+
+export const DEFAULT_UNIT_PICS: Record<ValidationUnit, DefaultUnitPicDef> = {
+  UKM: {
+    unit: 'UKM',
+    picName: 'Ns. Budiman, S. Kep',
+    defaultUsername: 'pic_ukm',
+    roleTitle: 'PIC Validasi UKM',
+    description: 'Upaya Kesehatan Masyarakat (PKM Kep. Seribu Selatan)',
+  },
+  UKP: {
+    unit: 'UKP',
+    picName: 'dr. Dedy Hari Irawan',
+    defaultUsername: 'pic_ukp',
+    roleTitle: 'PIC Validasi UKP',
+    description: 'Upaya Kesehatan Perseorangan (PKM Kep. Seribu Selatan)',
+  },
+  ADMEN: {
+    unit: 'ADMEN',
+    picName: 'Pipit Apriyani, A. Md, Kep',
+    defaultUsername: 'pic_admen',
+    roleTitle: 'PIC Validasi ADMEN',
+    description: 'Administrasi & Manajemen / PJLP (PKM Kep. Seribu Selatan)',
+  },
+  'Pustu Pari': {
+    unit: 'Pustu Pari',
+    picName: 'dr. Rahma Qonita',
+    defaultUsername: 'pic_pari',
+    roleTitle: 'PIC Pustu Pulau Pari',
+    description: 'Puskesmas Pembantu Pulau Pari',
+  },
+  'Pustu Lancang': {
+    unit: 'Pustu Lancang',
+    picName: 'dr. Markus',
+    defaultUsername: 'pic_lancang',
+    roleTitle: 'PIC Pustu Pulau Lancang',
+    description: 'Puskesmas Pembantu Pulau Lancang',
+  },
+  'Pustu Untung Jawa': {
+    unit: 'Pustu Untung Jawa',
+    picName: 'drg. Randy Oknelis',
+    defaultUsername: 'pic_untungjawa',
+    roleTitle: 'PIC Pustu Pulau Untung Jawa',
+    description: 'Puskesmas Pembantu Pulau Untung Jawa',
+  },
+};
+
+export function getDefaultPicWaContacts(): PicWaContactsMap {
+  const map: PicWaContactsMap = {};
+  for (const unit of VALIDATION_UNITS) {
+    map[unit] = {
+      picName: DEFAULT_UNIT_PICS[unit].picName,
+      waNumber: '',
+    };
+  }
+  return map;
+}
+
+/**
+ * Merges remote/saved PIC WA contacts with the 6 official validation unit defaults,
+ * preserving saved PIC names and phone numbers.
+ */
+export function mergePicWaContactsWithDefaults(
+  saved?: PicWaContactsMap | null
+): PicWaContactsMap {
+  const base = getDefaultPicWaContacts();
+  if (!saved || typeof saved !== 'object') return base;
+  const merged: PicWaContactsMap = { ...base };
+  for (const [key, val] of Object.entries(saved)) {
+    if (!val || typeof val !== 'object') continue;
+    const matchedUnit = matchValidationUnitName(key);
+    const targetKey = matchedUnit || key;
+    const fallbackName = matchedUnit ? DEFAULT_UNIT_PICS[matchedUnit].picName : '';
+    merged[targetKey] = {
+      picName: String(val.picName || '').trim() || fallbackName,
+      waNumber: String(val.waNumber || '').trim(),
+    };
+  }
+  return merged;
+}
+
+export function matchValidationUnitName(raw?: string): ValidationUnit | null {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === 'ukm') return 'UKM';
+  if (clean === 'ukp') return 'UKP';
+  if (clean === 'admen' || clean === 'admin' || clean === 'manajemen') {
+    return 'ADMEN';
+  }
+  if (clean.includes('pari')) return 'Pustu Pari';
+  if (clean.includes('lancang')) return 'Pustu Lancang';
+  if (clean.includes('untung jawa') || clean.includes('untung')) {
+    return 'Pustu Untung Jawa';
+  }
+  return null;
+}
+
+/**
+ * Normalizes an employee's jadwalJamKerja group so PJLP personnel are never
+ * lost during Google Sheets / GAS / CSV synchronization.
+ */
+export function normalizeJadwalGroup(
+  rawJadwal: string | undefined,
+  emp: Pick<Employee, 'jabatan' | 'statusKepegawaian'>
+): string {
+  const clean = (rawJadwal || '').trim();
+  const upper = clean.toUpperCase();
+  const statusUpper = (emp.statusKepegawaian || '').trim().toUpperCase();
+  const jabUpper = (emp.jabatan || '').trim().toUpperCase();
+
+  const isPjlpEmployee =
+    statusUpper === 'PJLP' ||
+    jabUpper.includes('PJLP') ||
+    (statusUpper === 'PPPK PW' &&
+      (jabUpper.includes('KEAMANAN') || jabUpper.includes('KEBERSIHAN')));
+
+  if (upper === 'PJLP') return 'PJLP';
+  if (
+    isPjlpEmployee &&
+    (!clean || upper === 'MANAJEMEN' || upper === 'NORMAL')
+  ) {
+    return 'PJLP';
+  }
+
+  if (upper === 'MANAJEMEN') return 'Manajemen';
+  if (upper === 'RAJAL') return 'Rajal';
+  if (upper === 'TIM A') return 'TIM A';
+  if (upper === 'TIM B') return 'TIM B';
+
+  return clean || (isPjlpEmployee ? 'PJLP' : 'Manajemen');
+}
+
+/**
+ * Infers the default Validasi Unit Kerja for an employee based on
+ * Tempat Tugas, Jabatan, and Jadwal Jam Kerja.
+ */
+export function inferValidationUnit(
+  emp: Pick<
+    Employee,
+    'tempatTugas' | 'jabatan' | 'jadwalJamKerja' | 'statusKepegawaian'
+  >
+): ValidationUnit {
+  const fac = (emp.tempatTugas || '').toLowerCase();
+  if (fac.includes('pari')) return 'Pustu Pari';
+  if (fac.includes('lancang')) return 'Pustu Lancang';
+  if (fac.includes('untung jawa')) return 'Pustu Untung Jawa';
+
+  const jab = (emp.jabatan || '').toLowerCase();
+  const grp = (emp.jadwalJamKerja || '').trim().toUpperCase();
+
+  // UKM roles (Kesmas, Promkes, Gizi, Epidemiologi, Kesling/Sanitarian)
+  if (
+    jab.includes('epidemiolog') ||
+    jab.includes('nutrisionis') ||
+    jab.includes('promosi kesehatan') ||
+    jab.includes('sanitarian') ||
+    jab.includes('kesehatan lingkungan') ||
+    jab.includes('kesehatan masyarakat') ||
+    jab.includes('gizi') ||
+    jab.includes('surveilans')
+  ) {
+    return 'UKM';
+  }
+
+  // ADMEN roles (Manajemen, TU, PJLP Kebersihan/Keamanan, Administrasi)
+  if (
+    grp === 'MANAJEMEN' ||
+    grp === 'PJLP' ||
+    jab.includes('tata usaha') ||
+    jab.includes('pengadministrasi') ||
+    jab.includes('pengolah data') ||
+    jab.includes('penelaah teknis') ||
+    jab.includes('penata kelola') ||
+    jab.includes('pjlp') ||
+    jab.includes('keamanan') ||
+    jab.includes('kebersihan')
+  ) {
+    return 'ADMEN';
+  }
+
+  // Default clinical / service personnel at PKM -> UKP
+  return 'UKP';
+}
+
+export function normalizeValidationUnit(
+  raw: string | undefined,
+  emp: Pick<
+    Employee,
+    'tempatTugas' | 'jabatan' | 'jadwalJamKerja' | 'statusKepegawaian'
+  >
+): ValidationUnit {
+  const matched = matchValidationUnitName(raw);
+  if (matched) return matched;
+  return inferValidationUnit(emp);
+}
+
+/**
+ * Normalizes a full Employee record (from JSON, CSV, or GAS DB_PEGAWAI)
+ * guaranteeing consistent PJLP grouping and Validasi Unit Kerja.
+ */
+export function normalizeEmployeeRecord(
+  emp: Partial<Employee> & { id: string; nama: string }
+): Employee {
+  const jabatan = (emp.jabatan || '').trim() || '-';
+  const statusKepegawaian = (emp.statusKepegawaian || '').trim() || 'PNS';
+  const tempatTugas =
+    (emp.tempatTugas || '').trim() || 'Puskesmas Kepulauan Seribu Selatan';
+  const jadwalJamKerja = normalizeJadwalGroup(emp.jadwalJamKerja, {
+    jabatan,
+    statusKepegawaian,
+  });
+  const validasiUnitKerja = normalizeValidationUnit(emp.validasiUnitKerja, {
+    tempatTugas,
+    jabatan,
+    jadwalJamKerja,
+    statusKepegawaian,
+  });
+
+  return {
+    id: emp.id,
+    no: Number(emp.no) || 0,
+    nama: emp.nama.trim(),
+    tempatTugas,
+    jabatan,
+    jadwalJamKerja,
+    statusKepegawaian,
+    nip: (emp.nip || '').trim() || '-',
+    validasiUnitKerja,
+  };
+}
+
+/**
+ * Resolves the authoritative PIC name & WhatsApp number for a given Validasi Unit Kerja.
+ */
+export function resolvePicForValidationUnit(
+  rawUnit: string | undefined,
+  picWaContacts: PicWaContactsMap,
+  adminAccounts?: AdminAccount[]
+): { unit: ValidationUnit; picName: string; waNumber: string } {
+  const unit: ValidationUnit = matchValidationUnitName(rawUnit) || 'ADMEN';
+  const defaultDef = DEFAULT_UNIT_PICS[unit];
+
+  const fromMap = picWaContacts?.[unit];
+  const matchedAdmin = adminAccounts?.find(
+    (a) =>
+      a.role === 'pic' &&
+      Array.isArray(a.assignedUnits) &&
+      a.assignedUnits.includes(unit)
+  );
+
+  const picName =
+    fromMap?.picName?.trim() ||
+    matchedAdmin?.displayName?.trim() ||
+    defaultDef.picName;
+
+  const waNumber =
+    fromMap?.waNumber?.trim() || matchedAdmin?.waNumber?.trim() || '';
+
+  return { unit, picName, waNumber };
+}
+
+/**
+ * Normalizes an AdminAccount loaded from older 5-column DB_ADMIN sheets
+ * so permissions always resolve safely.
+ */
+export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
+  const usernameLower = (acc.username || '').trim().toLowerCase();
+  const isLegacySuper =
+    acc.role === 'superadmin' ||
+    (!acc.role &&
+      (usernameLower === 'admin' ||
+        usernameLower === 'pimpinan' ||
+        acc.id === 'adm-1' ||
+        acc.id === 'adm-2'));
+
+  const role = isLegacySuper ? 'superadmin' : acc.role || 'pic';
+
+  // Infer assigned unit from username if missing on legacy PIC
+  let assignedUnits = Array.isArray(acc.assignedUnits)
+    ? acc.assignedUnits
+        .map((u) => matchValidationUnitName(u) || u)
+        .filter(Boolean)
+    : [];
+
+  if (role === 'pic' && assignedUnits.length === 0) {
+    for (const unit of VALIDATION_UNITS) {
+      if (DEFAULT_UNIT_PICS[unit].defaultUsername === usernameLower) {
+        assignedUnits = [unit];
+        break;
+      }
+    }
+  }
+
+  return {
+    ...acc,
+    role,
+    assignedUnits: role === 'superadmin' ? [] : assignedUnits,
+    canEditSchedule:
+      typeof acc.canEditSchedule === 'boolean' ? acc.canEditSchedule : true,
+    canValidateLeave:
+      typeof acc.canValidateLeave === 'boolean' ? acc.canValidateLeave : true,
+    canManageUsers:
+      typeof acc.canManageUsers === 'boolean'
+        ? acc.canManageUsers
+        : role === 'superadmin',
+    waNumber: (acc.waNumber || '').trim(),
+  };
+}
+
+export function canAccountEditSchedule(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  if (norm.role === 'superadmin') return true;
+  return Boolean(norm.canEditSchedule);
+}
+
+export function canAccountManageUsers(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  if (norm.role === 'superadmin') return true;
+  return Boolean(norm.canManageUsers);
+}
+
+export function canAccountValidateUnit(
+  acc: AdminAccount | null,
+  rawUnit: string | undefined
+): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  if (!norm.canValidateLeave) return false;
+  if (norm.role === 'superadmin') return true;
+  if (!norm.assignedUnits || norm.assignedUnits.length === 0) return true;
+  const target = matchValidationUnitName(rawUnit);
+  if (!target) return true;
+  return norm.assignedUnits.includes(target);
+}

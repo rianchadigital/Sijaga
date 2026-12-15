@@ -11,6 +11,10 @@ import {
   computeEmployeeLeaveSummaries,
   computeFacilityLeaveStrength,
 } from './leave-utils';
+import {
+  normalizeJadwalGroup,
+  normalizeValidationUnit,
+} from './validation-units';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value ?? '');
@@ -322,26 +326,32 @@ export function parseImportedCsv(csvText: string): ImportedCsvResult {
     const no = Number.isFinite(parsedNo) ? parsedNo : employees.length + 1;
     const id = `emp-${no}`;
 
+    const tempatTugas =
+      (cols[2] || '').trim() || 'Puskesmas Kepulauan Seribu Selatan';
     const jabatan = (cols[3] || '').trim() || '-';
     const statusKepegawaian = (cols[5] || '').trim() || 'NON PNS';
     const rawJadwal = (cols[4] || '').trim();
-    const isPjlp =
-      statusKepegawaian.toUpperCase() === 'PJLP' ||
-      jabatan.toUpperCase().startsWith('PJLP');
-    const normalizedJadwal =
-      rawJadwal.toUpperCase() === 'PJLP'
-        ? 'PJLP'
-        : rawJadwal || (isPjlp ? 'PJLP' : 'Manajemen');
+    const normalizedJadwal = normalizeJadwalGroup(rawJadwal, {
+      jabatan,
+      statusKepegawaian,
+    });
+    const validasiUnitKerja = normalizeValidationUnit(undefined, {
+      tempatTugas,
+      jabatan,
+      jadwalJamKerja: normalizedJadwal,
+      statusKepegawaian,
+    });
 
     employees.push({
       id,
       no,
       nama,
-      tempatTugas: (cols[2] || '').trim() || 'Puskesmas Kepulauan Seribu Selatan',
+      tempatTugas,
       jabatan,
       jadwalJamKerja: normalizedJadwal,
       statusKepegawaian,
       nip: (cols[6] || '').trim() || '-',
+      validasiUnitKerja,
     });
 
     const empDays: Record<number, string> = {};

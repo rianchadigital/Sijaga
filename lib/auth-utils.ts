@@ -1,4 +1,9 @@
 import { AdminAccount } from './types';
+import {
+  DEFAULT_UNIT_PICS,
+  normalizeAdminAccount,
+  VALIDATION_UNITS,
+} from './validation-units';
 
 /**
  * Computes a salted SHA-256 hex digest in the browser using SubtleCrypto.
@@ -22,23 +27,37 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Default Admin / PIC accounts initialized on first load.
- * Default credentials (changeable anytime in Pengaturan & Database):
- *  - admin / pkmkss2026 (Admin & PIC Kepegawaian)
- *  - pimpinan / pimpinan2026 (Kepala Puskesmas / Pimpinan)
+ * Default Admin & Unit PIC accounts initialized on first load.
+ * Default credentials (all changeable in Pengaturan & Database -> Akses Admin & PIC):
+ *  - admin           / pkmkss2026   (Admin Utama — Kelola PIC, No. WA & Hak Akses Jadwal)
+ *  - pimpinan        / pimpinan2026 (Kepala Puskesmas / Pimpinan)
+ *  - pic_ukm         / sijaga2026   (PIC UKM: Ns. Budiman, S. Kep)
+ *  - pic_ukp         / sijaga2026   (PIC UKP: dr. Dedy Hari Irawan)
+ *  - pic_admen       / sijaga2026   (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
+ *  - pic_pari        / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
+ *  - pic_lancang     / sijaga2026   (PIC Pustu Lancang: dr. Markus)
+ *  - pic_untungjawa  / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
  */
 export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
-  const [adminHash, pimpinanHash] = await Promise.all([
+  const [adminHash, pimpinanHash, picHash] = await Promise.all([
     hashPassword('pkmkss2026'),
     hashPassword('pimpinan2026'),
+    hashPassword('sijaga2026'),
   ]);
-  return [
+
+  const coreAdmins: AdminAccount[] = [
     {
       id: 'adm-1',
       username: 'admin',
       displayName: 'Saeful Muslimin, SKM',
-      roleTitle: 'PIC Kepegawaian / Kasubbag TU',
+      roleTitle: 'Admin Utama / Kasubbag TU',
       passwordHash: adminHash,
+      role: 'superadmin',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: true,
+      canManageUsers: true,
+      waNumber: '',
     },
     {
       id: 'adm-2',
@@ -46,6 +65,49 @@ export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
       displayName: 'dr. Ignatius Dendy Purnama',
       roleTitle: 'Kepala Puskesmas / Pimpinan',
       passwordHash: pimpinanHash,
+      role: 'superadmin',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: true,
+      canManageUsers: true,
+      waNumber: '',
     },
   ];
+
+  const unitPicAccounts: AdminAccount[] = VALIDATION_UNITS.map((unit, idx) => {
+    const def = DEFAULT_UNIT_PICS[unit];
+    return {
+      id: `pic-${idx + 1}`,
+      username: def.defaultUsername,
+      displayName: def.picName,
+      roleTitle: def.roleTitle,
+      passwordHash: picHash,
+      role: 'pic',
+      assignedUnits: [unit],
+      canEditSchedule: true,
+      canValidateLeave: true,
+      canManageUsers: false,
+      waNumber: '',
+    };
+  });
+
+  return [...coreAdmins, ...unitPicAccounts];
+}
+
+/**
+ * Merges remote DB_ADMIN rows with default PIC accounts so older spreadsheets
+ * automatically gain the 6 unit PIC accounts without overwriting customized accounts.
+ */
+export function mergeAdminAccountsWithDefaults(
+  remote: AdminAccount[],
+  defaults: AdminAccount[]
+): AdminAccount[] {
+  const normalizedRemote = remote.map(normalizeAdminAccount);
+  const existingUsers = new Set(
+    normalizedRemote.map((a) => a.username.trim().toLowerCase())
+  );
+  const missingDefaults = defaults.filter(
+    (d) => !existingUsers.has(d.username.trim().toLowerCase())
+  );
+  return [...normalizedRemote, ...missingDefaults];
 }

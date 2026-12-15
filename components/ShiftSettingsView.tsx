@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   AdminAccount,
+  AdminRole,
   HolidayItem,
   PicWaContactsMap,
   ShiftCategory,
@@ -28,15 +29,16 @@ import {
   ShiftColorTone,
   SpreadsheetDbConfig,
 } from '@/lib/types';
-import {
-  getShortFacilityName,
-  INDONESIAN_MONTHS,
-  TONE_STYLES,
-} from '@/lib/schedule-defaults';
+import { INDONESIAN_MONTHS, TONE_STYLES } from '@/lib/schedule-defaults';
 import {
   formatWhatsAppDisplay,
   normalizeWhatsAppNumber,
 } from '@/lib/whatsapp-utils';
+import {
+  DEFAULT_UNIT_PICS,
+  normalizeAdminAccount,
+  VALIDATION_UNITS,
+} from '@/lib/validation-units';
 import { ImportedCsvResult, parseImportedCsv } from '@/lib/csv';
 import { hashPassword } from '@/lib/auth-utils';
 import GasDatabasePanel, {
@@ -75,7 +77,6 @@ interface ShiftSettingsViewProps {
   adminAccounts: AdminAccount[];
   currentAdmin: AdminAccount | null;
   onUpdateAdminAccounts: (next: AdminAccount[]) => void;
-  facilities: string[];
   picWaContacts: PicWaContactsMap;
   onUpdatePicWaContacts: (next: PicWaContactsMap) => void;
   year: number;
@@ -134,7 +135,6 @@ export default function ShiftSettingsView({
   adminAccounts,
   currentAdmin,
   onUpdateAdminAccounts,
-  facilities,
   picWaContacts,
   onUpdatePicWaContacts,
   year,
@@ -173,16 +173,24 @@ export default function ShiftSettingsView({
   const [newHolidayDate, setNewHolidayDate] = React.useState('');
   const [newHolidayName, setNewHolidayName] = React.useState('');
 
-  // Admin account management state
+  // Admin / PIC account management state
   const [newAdminUser, setNewAdminUser] = React.useState('');
   const [newAdminName, setNewAdminName] = React.useState('');
-  const [newAdminRole, setNewAdminRole] = React.useState('PIC Kepegawaian');
+  const [newAdminRole, setNewAdminRole] = React.useState('PIC Unit Kerja');
+  const [newAdminAccountRole, setNewAdminAccountRole] =
+    React.useState<AdminRole>('pic');
+  const [newAdminUnits, setNewAdminUnits] = React.useState<string[]>(['UKM']);
+  const [newAdminCanEditSchedule, setNewAdminCanEditSchedule] =
+    React.useState<boolean>(true);
+  const [newAdminCanValidateLeave, setNewAdminCanValidateLeave] =
+    React.useState<boolean>(true);
+  const [newAdminWa, setNewAdminWa] = React.useState('');
   const [newAdminPass, setNewAdminPass] = React.useState('');
   const [adminFormMsg, setAdminFormMsg] = React.useState<string | null>(null);
   const [pwChangeId, setPwChangeId] = React.useState<string | null>(null);
   const [pwChangeValue, setPwChangeValue] = React.useState('');
 
-  // PIC WhatsApp per Tempat Tugas draft state
+  // PIC WhatsApp per Validasi Unit Kerja draft state
   const [picWaDrafts, setPicWaDrafts] = React.useState<PicWaContactsMap>({});
   const [picWaDirty, setPicWaDirty] = React.useState(false);
   const [picWaSaved, setPicWaSaved] = React.useState(false);
@@ -190,15 +198,19 @@ export default function ShiftSettingsView({
   const effectivePicWaContacts = picWaDirty ? picWaDrafts : picWaContacts;
 
   const handleEditPicWaField = (
-    facility: string,
+    unitKey: string,
     field: 'picName' | 'waNumber',
     value: string
   ) => {
     const base = picWaDirty ? picWaDrafts : picWaContacts;
-    const current = base[facility] || { picName: '', waNumber: '' };
+    const defaultName =
+      unitKey in DEFAULT_UNIT_PICS
+        ? DEFAULT_UNIT_PICS[unitKey as keyof typeof DEFAULT_UNIT_PICS].picName
+        : '';
+    const current = base[unitKey] || { picName: defaultName, waNumber: '' };
     setPicWaDrafts({
       ...base,
-      [facility]: {
+      [unitKey]: {
         ...current,
         [field]: value,
       },
@@ -210,19 +222,66 @@ export default function ShiftSettingsView({
   const handleSavePicWaContacts = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned: PicWaContactsMap = {};
-    for (const fac of facilities) {
-      const entry = effectivePicWaContacts[fac];
-      if (!entry) continue;
-      const picName = entry.picName.trim();
-      const waNumber = normalizeWhatsAppNumber(entry.waNumber);
-      if (picName || waNumber) {
-        cleaned[fac] = { picName, waNumber };
-      }
+    for (const unit of VALIDATION_UNITS) {
+      const entry = effectivePicWaContacts[unit];
+      const picName =
+        entry?.picName?.trim() || DEFAULT_UNIT_PICS[unit].picName;
+      const waNumber = normalizeWhatsAppNumber(entry?.waNumber || '');
+      cleaned[unit] = { picName, waNumber };
     }
     onUpdatePicWaContacts(cleaned);
+
+    // Sync updated PIC name & WA number onto matching unit PIC user accounts
+    const updatedAccounts = adminAccounts.map((rawAcc) => {
+      const acc = normalizeAdminAccount(rawAcc);
+      if (
+        acc.role === 'pic' &&
+        acc.assignedUnits &&
+        acc.assignedUnits.length === 1
+      ) {
+        const unitKey = acc.assignedUnits[0];
+        const unitContact = cleaned[unitKey];
+        if (unitContact) {
+          return {
+            ...acc,
+            displayName: unitContact.picName || acc.displayName,
+            waNumber: unitContact.waNumber,
+          };
+        }
+      }
+      return acc;
+    });
+    onUpdateAdminAccounts(updatedAccounts);
+
     setPicWaDirty(false);
     setPicWaSaved(true);
     setTimeout(() => setPicWaSaved(false), 2500);
+  };
+
+  const handlePatchAccount = (
+    accountId: string,
+    patch: Partial<AdminAccount>
+  ) => {
+    const next = adminAccounts.map((rawAcc) => {
+      const acc = normalizeAdminAccount(rawAcc);
+      if (acc.id !== accountId) return acc;
+      return { ...acc, ...patch };
+    });
+    onUpdateAdminAccounts(next);
+  };
+
+  const handleToggleAccountUnit = (accountId: string, unit: string) => {
+    const next = adminAccounts.map((rawAcc) => {
+      const acc = normalizeAdminAccount(rawAcc);
+      if (acc.id !== accountId) return acc;
+      const current = Array.isArray(acc.assignedUnits) ? acc.assignedUnits : [];
+      const exists = current.includes(unit);
+      const nextUnits = exists
+        ? current.filter((u) => u !== unit)
+        : [...current, unit];
+      return { ...acc, assignedUnits: nextUnits };
+    });
+    onUpdateAdminAccounts(next);
   };
 
   const handleSaveSpreadsheetConfig = (e: React.FormEvent) => {
@@ -370,20 +429,33 @@ export default function ShiftSettingsView({
       return;
     }
     const passwordHash = await hashPassword(newAdminPass);
+    const isSuper = newAdminAccountRole === 'superadmin';
+    const cleanWa = normalizeWhatsAppNumber(newAdminWa);
     onUpdateAdminAccounts([
       ...adminAccounts,
       {
         id: `adm-${Date.now()}`,
         username: uname,
         displayName: newAdminName.trim(),
-        roleTitle: newAdminRole.trim() || 'PIC Kepegawaian',
+        roleTitle:
+          newAdminRole.trim() ||
+          (isSuper ? 'Admin Utama' : `PIC ${newAdminUnits.join(', ') || 'Unit'}`),
         passwordHash,
+        role: newAdminAccountRole,
+        assignedUnits: isSuper ? [] : newAdminUnits,
+        canEditSchedule: isSuper ? true : newAdminCanEditSchedule,
+        canValidateLeave: isSuper ? true : newAdminCanValidateLeave,
+        canManageUsers: isSuper,
+        waNumber: cleanWa,
       },
     ]);
     setNewAdminUser('');
     setNewAdminName('');
+    setNewAdminWa('');
     setNewAdminPass('');
-    setAdminFormMsg(`Akun PIC/Admin "${uname}" berhasil ditambahkan.`);
+    setAdminFormMsg(
+      `Akun pengguna "${uname}" berhasil ditambahkan dan disinkronkan.`
+    );
   };
 
   const handleSaveNewPassword = async (accountId: string) => {
@@ -1071,15 +1143,478 @@ export default function ShiftSettingsView({
         </div>
       )}
 
-      {/* TAB 3: AKSES ADMIN & PIC (RAHASIAA) */}
+      {/* TAB 3: AKSES ADMIN, PIC VALIDASI UNIT & NOMOR WA */}
       {sectionTab === 'access' && (
         <div className="space-y-5">
+          {/* 1. Pengaturan PIC Validasi Unit Kerja & Nomor WhatsApp (6 Unit) */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <form onSubmit={handleSavePicWaContacts}>
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <MessageCircle className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-slate-900">
+                      PIC Validasi Unit Kerja &amp; Nomor WhatsApp ({VALIDATION_UNITS.length} Unit)
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Saat pegawai mengajukan cuti, notifikasi WhatsApp &amp; hak validasi cuti otomatis diarahkan ke PIC sesuai kolom <strong>Validasi Unit Kerja</strong> pada DB Pegawai.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {picWaSaved ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Tersimpan ke Database</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan PIC &amp; Nomor WA</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[740px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="px-5 py-2.5 w-48">Validasi Unit Kerja</th>
+                      <th className="px-3 py-2.5">Nama PIC Validator</th>
+                      <th className="px-3 py-2.5 w-52">No. WhatsApp PIC (08... / 628...)</th>
+                      <th className="px-4 py-2.5 w-40">Format Tujuan WA</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {VALIDATION_UNITS.map((unit) => {
+                      const def = DEFAULT_UNIT_PICS[unit];
+                      const entry = effectivePicWaContacts[unit] || {
+                        picName: def.picName,
+                        waNumber: '',
+                      };
+                      const formattedPreview = formatWhatsAppDisplay(
+                        entry.waNumber
+                      );
+                      return (
+                        <tr key={unit} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-2.5">
+                            <div className="font-semibold text-teal-900">
+                              {unit}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {def.description}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="text"
+                              value={entry.picName}
+                              onChange={(e) =>
+                                handleEditPicWaField(
+                                  unit,
+                                  'picName',
+                                  e.target.value
+                                )
+                              }
+                              placeholder={def.picName}
+                              className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="tel"
+                              value={entry.waNumber}
+                              onChange={(e) =>
+                                handleEditPicWaField(
+                                  unit,
+                                  'waNumber',
+                                  e.target.value
+                                )
+                              }
+                              placeholder="0812xxxxxxxx"
+                              className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
+                            />
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px]">
+                            {formattedPreview ? (
+                              <span className="text-emerald-700 font-medium">
+                                {formattedPreview}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                Belum diatur
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </form>
+          </section>
+
+          {/* 2. Manajemen Akun Pengguna, PIC & Hak Akses Setting Jadwal */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200">
+              <h2 className="font-display text-sm font-semibold text-slate-900">
+                Manajemen Akun Pengguna, PIC &amp; Hak Akses Setting Jadwal ({adminAccounts.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Atur akun login setiap PIC unit, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Sandi bawaan 6 akun PIC unit: <span className="font-mono font-semibold text-slate-700">sijaga2026</span> (segera ubah demi keamanan).
+              </p>
+            </div>
+
+            {adminFormMsg && (
+              <div className="mx-5 mt-4 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-900 font-medium">
+                {adminFormMsg}
+              </div>
+            )}
+
+            <div className="divide-y divide-slate-200 text-xs">
+              {adminAccounts.map((rawAcc) => {
+                const acc = normalizeAdminAccount(rawAcc);
+                const isSelf = currentAdmin?.id === acc.id;
+                const isSuper = acc.role === 'superadmin';
+                return (
+                  <div
+                    key={acc.id}
+                    className="px-5 py-3.5 space-y-2.5 hover:bg-slate-50/60"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {acc.displayName}
+                          </span>
+                          <span
+                            className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded border ${
+                              isSuper
+                                ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {isSuper ? 'Admin Utama' : 'PIC Unit'}
+                          </span>
+                          {isSelf && (
+                            <span className="text-[11px] text-teal-700 font-medium">
+                              (Sedang Login)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Username:{' '}
+                          <span className="font-mono font-semibold text-slate-800">
+                            {acc.username}
+                          </span>{' '}
+                          · {acc.roleTitle}
+                          {acc.waNumber && (
+                            <span className="ml-2 font-mono text-emerald-700">
+                              · WA: {formatWhatsAppDisplay(acc.waNumber)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {pwChangeId === acc.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="password"
+                              value={pwChangeValue}
+                              onChange={(e) => setPwChangeValue(e.target.value)}
+                              placeholder="Sandi baru (min 6)"
+                              className="h-8 w-36 px-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveNewPassword(acc.id)}
+                              className="h-8 px-2.5 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
+                            >
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPwChangeId(null);
+                                setPwChangeValue('');
+                              }}
+                              className="h-8 px-2 text-xs text-slate-500 hover:text-slate-900"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPwChangeId(acc.id);
+                                setPwChangeValue('');
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                              <span>Ubah Sandi</span>
+                            </button>
+                            {adminAccounts.length > 1 && !isSelf && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateAdminAccounts(
+                                    adminAccounts.filter((a) => a.id !== acc.id)
+                                  )
+                                }
+                                aria-label={`Hapus akun ${acc.username}`}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Permission Toggles Row */}
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isSuper ? true : Boolean(acc.canEditSchedule)}
+                          disabled={isSuper}
+                          onChange={(e) =>
+                            handlePatchAccount(acc.id, {
+                              canEditSchedule: e.target.checked,
+                            })
+                          }
+                          className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                        />
+                        <span className="font-medium">
+                          Boleh Setting Jadwal
+                        </span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isSuper ? true : Boolean(acc.canValidateLeave)}
+                          disabled={isSuper}
+                          onChange={(e) =>
+                            handlePatchAccount(acc.id, {
+                              canValidateLeave: e.target.checked,
+                            })
+                          }
+                          className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                        />
+                        <span>Boleh Validasi Cuti</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isSuper ? true : Boolean(acc.canManageUsers)}
+                          disabled={isSelf}
+                          onChange={(e) =>
+                            handlePatchAccount(acc.id, {
+                              canManageUsers: e.target.checked,
+                              role: e.target.checked ? 'superadmin' : 'pic',
+                            })
+                          }
+                          className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                        />
+                        <span>Kelola PIC &amp; Pengaturan</span>
+                      </label>
+                    </div>
+
+                    {/* Validation Unit Scope Selector for PIC accounts */}
+                    {!isSuper && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[11px] font-medium text-slate-500 mr-1">
+                          Unit Validasi Cuti:
+                        </span>
+                        {VALIDATION_UNITS.map((unit) => {
+                          const active = (acc.assignedUnits || []).includes(
+                            unit
+                          );
+                          return (
+                            <button
+                              key={unit}
+                              type="button"
+                              onClick={() =>
+                                handleToggleAccountUnit(acc.id, unit)
+                              }
+                              className={`px-2 py-0.5 text-[11px] font-medium rounded border transition-colors ${
+                                active
+                                  ? 'bg-teal-700 text-white border-teal-700'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {unit}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add New User / PIC Form */}
+            <form
+              onSubmit={handleAddAdminAccount}
+              className="px-5 py-4 bg-slate-50 border-t border-slate-200 space-y-3 text-xs"
+            >
+              <div className="font-semibold text-slate-800">
+                Tambah Akun Pengguna / PIC Baru
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Username Baru
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newAdminUser}
+                    onChange={(e) => setNewAdminUser(e.target.value)}
+                    placeholder="pic_baru"
+                    className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Nama Lengkap PIC / Pengguna
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newAdminName}
+                    onChange={(e) => setNewAdminName(e.target.value)}
+                    placeholder="Nama Lengkap & Gelar"
+                    className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Jabatan / Peran
+                  </label>
+                  <input
+                    type="text"
+                    value={newAdminRole}
+                    onChange={(e) => setNewAdminRole(e.target.value)}
+                    placeholder="PIC / Koordinator"
+                    className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    No. WhatsApp (Opsional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={newAdminWa}
+                    onChange={(e) => setNewAdminWa(e.target.value)}
+                    placeholder="0812xxxxxxxx"
+                    className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div className="lg:col-span-3">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Kata Sandi (Min. 6 Karakter)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newAdminPass}
+                    onChange={(e) => setNewAdminPass(e.target.value)}
+                    placeholder="Kata sandi login"
+                    className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <select
+                    aria-label="Level Akses Pengguna Baru"
+                    value={newAdminAccountRole}
+                    onChange={(e) =>
+                      setNewAdminAccountRole(e.target.value as AdminRole)
+                    }
+                    className="h-8 px-2.5 bg-white border border-slate-200 rounded-lg text-xs"
+                  >
+                    <option value="pic">Level: PIC Unit Kerja</option>
+                    <option value="superadmin">Level: Admin Utama (Penuh)</option>
+                  </select>
+
+                  {newAdminAccountRole === 'pic' && (
+                    <>
+                      <select
+                        aria-label="Unit Validasi PIC Baru"
+                        value={newAdminUnits[0] || 'UKM'}
+                        onChange={(e) => setNewAdminUnits([e.target.value])}
+                        className="h-8 px-2.5 bg-white border border-slate-200 rounded-lg text-xs"
+                      >
+                        {VALIDATION_UNITS.map((u) => (
+                          <option key={u} value={u}>
+                            Unit Validasi: {u}
+                          </option>
+                        ))}
+                      </select>
+
+                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newAdminCanEditSchedule}
+                          onChange={(e) =>
+                            setNewAdminCanEditSchedule(e.target.checked)
+                          }
+                          className="rounded border-slate-300 text-teal-700"
+                        />
+                        <span>Boleh Setting Jadwal</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newAdminCanValidateLeave}
+                          onChange={(e) =>
+                            setNewAdminCanValidateLeave(e.target.checked)
+                          }
+                          className="rounded border-slate-300 text-teal-700"
+                        />
+                        <span>Boleh Validasi Cuti</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1.5 h-8 px-4 font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Akun Pengguna</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* 3. Cara Akses Login Rahasia */}
           <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
             <h2 className="font-display text-sm font-semibold text-slate-900">
               Cara Akses Login Rahasia Admin / PIC / Pimpinan
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Tombol login disembunyikan sepenuhnya dari tampilan pegawai. Gunakan salah satu cara rahasia berikut untuk membuka dialog login Admin/PIC:
+              Tombol login disembunyikan dari tampilan pegawai. Gunakan salah satu cara berikut untuk masuk menggunakan akun Admin Utama atau akun PIC unit:
             </p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
@@ -1116,292 +1651,6 @@ export default function ShiftSettingsView({
                 </div>
               </div>
             </div>
-          </section>
-
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200">
-              <h2 className="font-display text-sm font-semibold text-slate-900">
-                Daftar Akun PIC / Pimpinan / Admin ({adminAccounts.length})
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Kelola akun validator cuti dan admin pengelola jadwal. Kata sandi tersimpan dalam bentuk hash SHA-256.
-              </p>
-            </div>
-
-            {adminFormMsg && (
-              <div className="mx-5 mt-4 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-900 font-medium">
-                {adminFormMsg}
-              </div>
-            )}
-
-            <div className="divide-y divide-slate-100 text-xs">
-              {adminAccounts.map((acc) => {
-                const isSelf = currentAdmin?.id === acc.id;
-                return (
-                  <div
-                    key={acc.id}
-                    className="px-5 py-3 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="font-medium text-slate-900">
-                        {acc.displayName}{' '}
-                        {isSelf && (
-                          <span className="text-teal-700 font-normal">
-                            (Sedang Login)
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        Username:{' '}
-                        <span className="font-mono text-slate-800">
-                          {acc.username}
-                        </span>{' '}
-                        · {acc.roleTitle}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {pwChangeId === acc.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="password"
-                            value={pwChangeValue}
-                            onChange={(e) => setPwChangeValue(e.target.value)}
-                            placeholder="Sandi baru (min 6)"
-                            className="h-8 w-36 px-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveNewPassword(acc.id)}
-                            className="h-8 px-2.5 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800"
-                          >
-                            Simpan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPwChangeId(null);
-                              setPwChangeValue('');
-                            }}
-                            className="h-8 px-2 text-xs text-slate-500 hover:text-slate-900"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPwChangeId(acc.id);
-                              setPwChangeValue('');
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                            <span>Ubah Sandi</span>
-                          </button>
-                          {adminAccounts.length > 1 && !isSelf && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateAdminAccounts(
-                                  adminAccounts.filter((a) => a.id !== acc.id)
-                                )
-                              }
-                              aria-label={`Hapus akun ${acc.username}`}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Add New PIC/Admin Form */}
-            <form
-              onSubmit={handleAddAdminAccount}
-              className="px-5 py-4 bg-slate-50 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end text-xs"
-            >
-              <div className="lg:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Username Baru
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newAdminUser}
-                  onChange={(e) => setNewAdminUser(e.target.value)}
-                  placeholder="pic_pari"
-                  className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div className="lg:col-span-3">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Nama Lengkap Validator
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newAdminName}
-                  onChange={(e) => setNewAdminName(e.target.value)}
-                  placeholder="Nama Pejabat / PIC"
-                  className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div className="lg:col-span-3">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Jabatan / Peran
-                </label>
-                <input
-                  type="text"
-                  value={newAdminRole}
-                  onChange={(e) => setNewAdminRole(e.target.value)}
-                  placeholder="PIC / Koordinator Unit"
-                  className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Kata Sandi
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newAdminPass}
-                  onChange={(e) => setNewAdminPass(e.target.value)}
-                  placeholder="Min. 6 karakter"
-                  className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <button
-                  type="submit"
-                  className="w-full inline-flex items-center justify-center gap-1 h-8 px-3 font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah PIC</span>
-                </button>
-              </div>
-            </form>
-          </section>
-
-          {/* Kontak WhatsApp PIC per Tempat Tugas */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <form onSubmit={handleSavePicWaContacts}>
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <MessageCircle className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
-                  <div>
-                    <h2 className="font-display text-sm font-semibold text-slate-900">
-                      Kontak WhatsApp PIC per Tempat Tugas ({facilities.length} Unit)
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Nomor WhatsApp PIC di masing-masing unit akan menjadi tujuan otomatis saat pegawai mengirim notifikasi permohonan cuti melalui WhatsApp. Tersimpan global di database GAS.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  {picWaSaved ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Tersimpan ke Database</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Simpan Kontak WA PIC</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[680px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="px-5 py-2.5">Tempat Tugas / Unit</th>
-                      <th className="px-3 py-2.5 w-60">Nama PIC Unit</th>
-                      <th className="px-3 py-2.5 w-56">No. WhatsApp PIC (08... / 628...)</th>
-                      <th className="px-4 py-2.5 w-44">Format Tujuan WA</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {facilities.map((fac) => {
-                      const entry = effectivePicWaContacts[fac] || {
-                        picName: '',
-                        waNumber: '',
-                      };
-                      const formattedPreview = formatWhatsAppDisplay(
-                        entry.waNumber
-                      );
-                      return (
-                        <tr key={fac} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-2.5">
-                            <div className="font-semibold text-slate-900">
-                              {getShortFacilityName(fac)}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {fac}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <input
-                              type="text"
-                              value={entry.picName}
-                              onChange={(e) =>
-                                handleEditPicWaField(
-                                  fac,
-                                  'picName',
-                                  e.target.value
-                                )
-                              }
-                              placeholder="Contoh: Ibu Siti (PIC Kepegawaian)"
-                              className="w-full h-8 px-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
-                            />
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <input
-                              type="tel"
-                              value={entry.waNumber}
-                              onChange={(e) =>
-                                handleEditPicWaField(
-                                  fac,
-                                  'waNumber',
-                                  e.target.value
-                                )
-                              }
-                              placeholder="0812xxxxxxxx"
-                              className="w-full h-8 px-2.5 font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-[11px]">
-                            {formattedPreview ? (
-                              <span className="text-emerald-700 font-medium">
-                                {formattedPreview}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">
-                                Belum diatur
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </form>
           </section>
         </div>
       )}

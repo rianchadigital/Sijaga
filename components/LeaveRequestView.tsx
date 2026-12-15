@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Lock,
   MessageCircle,
   RotateCcw,
   Send,
@@ -15,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdminAccount,
   Employee,
   HolidayItem,
   LeaveQuotaMap,
@@ -40,11 +42,19 @@ import {
   buildLeaveRequestWhatsAppText,
   buildLeaveRequestWhatsAppUrl,
   formatWhatsAppDisplay,
-  getUnitPicContact,
+  resolveLeaveRequestPic,
 } from '@/lib/whatsapp-utils';
+import {
+  canAccountValidateUnit,
+  normalizeAdminAccount,
+  normalizeValidationUnit,
+  resolvePicForValidationUnit,
+} from '@/lib/validation-units';
 
 interface LeaveRequestViewProps {
   isAdmin: boolean;
+  currentAdmin: AdminAccount | null;
+  adminAccounts: AdminAccount[];
   allEmployees: Employee[];
   facilities: string[];
   schedules: ScheduleStore;
@@ -89,6 +99,8 @@ function formatTimestamp(iso: string): string {
 
 export default function LeaveRequestView({
   isAdmin,
+  currentAdmin,
+  adminAccounts,
   allEmployees,
   facilities,
   schedules,
@@ -107,12 +119,31 @@ export default function LeaveRequestView({
   onRejectRequest,
   onRevokeApproval,
 }: LeaveRequestViewProps) {
+  const normalizedAdmin = React.useMemo(
+    () => (currentAdmin ? normalizeAdminAccount(currentAdmin) : null),
+    [currentAdmin]
+  );
+  const isUnitScopedPic = Boolean(
+    normalizedAdmin &&
+      normalizedAdmin.role === 'pic' &&
+      normalizedAdmin.assignedUnits &&
+      normalizedAdmin.assignedUnits.length > 0
+  );
+
   const [adminSubTab, setAdminSubTab] = React.useState<'validate' | 'input'>(
     'validate'
   );
   const [statusFilter, setStatusFilter] = React.useState<
     'all' | LeaveRequestStatus
   >(isAdmin ? 'pending' : 'all');
+  const [onlyMyUnits, setOnlyMyUnits] = React.useState<boolean>(
+    isUnitScopedPic
+  );
+
+  const employeeById = React.useMemo(
+    () => new Map(allEmployees.map((e) => [e.id, e])),
+    [allEmployees]
+  );
 
   // Form state (Public Employee Input — no login required)
   const defaultIso = `${year}-${String(month).padStart(2, '0')}-05`;
@@ -263,11 +294,22 @@ export default function LeaveRequestView({
       return;
     }
 
+    const validationUnit = normalizeValidationUnit(
+      selectedEmployee.validasiUnitKerja,
+      selectedEmployee
+    );
+    const picInfo = resolvePicForValidationUnit(
+      validationUnit,
+      picWaContacts,
+      adminAccounts
+    );
+
     const requestPayload: Omit<LeaveRequest, 'id' | 'status' | 'createdAt'> = {
       employeeId: selectedEmployee.id,
       employeeName: selectedEmployee.nama,
       employeeNip: selectedEmployee.nip,
       tempatTugas: selectedEmployee.tempatTugas,
+      validasiUnitKerja: validationUnit,
       jadwalJamKerja: selectedEmployee.jadwalJamKerja,
       statusKepegawaian: selectedEmployee.statusKepegawaian,
       leaveCode,
@@ -289,7 +331,7 @@ export default function LeaveRequestView({
     });
     setCopiedWaText(false);
     setSubmittedNotice(
-      `Permohonan ${leaveCode} atas nama ${selectedEmployee.nama} (${computedDates.dates.length} hari) berhasil dikirim dan menunggu validasi PIC/Pimpinan.`
+      `Permohonan ${leaveCode} atas nama ${selectedEmployee.nama} (${computedDates.dates.length} hari) berhasil dikirim ke PIC ${validationUnit} (${picInfo.picName}).`
     );
     setReason('');
     setContactPhone('');
@@ -313,13 +355,36 @@ export default function LeaveRequestView({
       if (activeFacilityFilter && req.tempatTugas !== activeFacilityFilter) {
         return false;
       }
+      if (isUnitScopedPic && onlyMyUnits) {
+        const emp = employeeById.get(req.employeeId);
+        const pic = resolveLeaveRequestPic(
+          req,
+          emp,
+          picWaContacts,
+          adminAccounts
+        );
+        if (!canAccountValidateUnit(currentAdmin, pic.unit)) {
+          return false;
+        }
+      }
       if (q) {
-        const hay = `${req.employeeName} ${req.employeeNip} ${req.tempatTugas} ${req.reason}`.toLowerCase();
+        const hay = `${req.employeeName} ${req.employeeNip} ${req.tempatTugas} ${req.validasiUnitKerja || ''} ${req.reason}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [leaveRequests, statusFilter, activeFacilityFilter, searchQuery]);
+  }, [
+    leaveRequests,
+    statusFilter,
+    activeFacilityFilter,
+    isUnitScopedPic,
+    onlyMyUnits,
+    employeeById,
+    picWaContacts,
+    adminAccounts,
+    currentAdmin,
+    searchQuery,
+  ]);
 
   const statusCounts = React.useMemo(() => {
     let pending = 0;
@@ -328,6 +393,18 @@ export default function LeaveRequestView({
     for (const r of leaveRequests) {
       if (activeFacilityFilter && r.tempatTugas !== activeFacilityFilter) {
         continue;
+      }
+      if (isUnitScopedPic && onlyMyUnits) {
+        const emp = employeeById.get(r.employeeId);
+        const pic = resolveLeaveRequestPic(
+          r,
+          emp,
+          picWaContacts,
+          adminAccounts
+        );
+        if (!canAccountValidateUnit(currentAdmin, pic.unit)) {
+          continue;
+        }
       }
       if (r.status === 'pending') pending++;
       else if (r.status === 'approved') approved++;
@@ -339,7 +416,16 @@ export default function LeaveRequestView({
       rejected,
       all: pending + approved + rejected,
     };
-  }, [leaveRequests, activeFacilityFilter]);
+  }, [
+    leaveRequests,
+    activeFacilityFilter,
+    isUnitScopedPic,
+    onlyMyUnits,
+    employeeById,
+    picWaContacts,
+    adminAccounts,
+    currentAdmin,
+  ]);
 
   const renderFormSection = () => (
     <section
@@ -410,9 +496,14 @@ export default function LeaveRequestView({
 
         {/* Selected Employee Info & Quota Strip */}
         {selectedEmployee && selectedEmpBalance && (() => {
-          const selectedUnitPic = getUnitPicContact(
+          const empUnit = normalizeValidationUnit(
+            selectedEmployee.validasiUnitKerja,
+            selectedEmployee
+          );
+          const selectedUnitPic = resolvePicForValidationUnit(
+            empUnit,
             picWaContacts,
-            selectedEmployee.tempatTugas
+            adminAccounts
           );
           return (
             <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
@@ -425,25 +516,25 @@ export default function LeaveRequestView({
                   {selectedEmployee.jadwalJamKerja} ·{' '}
                   {selectedEmployee.statusKepegawaian}
                 </div>
-                <div className="text-[11px] text-emerald-800 mt-1 flex items-center gap-1.5">
+                <div className="text-[11px] text-emerald-800 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  {selectedUnitPic?.waNumber ? (
-                    <span>
-                      Tujuan WA PIC Unit:{' '}
-                      <strong>
-                        {selectedUnitPic.picName ||
-                          `PIC ${getShortFacilityName(selectedEmployee.tempatTugas)}`}
-                      </strong>{' '}
-                      <span className="font-mono">
+                  <span>
+                    Validasi Unit:{' '}
+                    <strong className="text-teal-900">
+                      {selectedUnitPic.unit}
+                    </strong>{' '}
+                    · PIC:{' '}
+                    <strong>{selectedUnitPic.picName}</strong>
+                    {selectedUnitPic.waNumber ? (
+                      <span className="font-mono ml-1">
                         ({formatWhatsAppDisplay(selectedUnitPic.waNumber)})
                       </span>
-                    </span>
-                  ) : (
-                    <span className="text-slate-500">
-                      Notifikasi WA siap dikirim ke PIC{' '}
-                      {getShortFacilityName(selectedEmployee.tempatTugas)} setelah formulir dikirim.
-                    </span>
-                  )}
+                    ) : (
+                      <span className="text-slate-500 ml-1">
+                        (No. WA belum diatur Admin)
+                      </span>
+                    )}
+                  </span>
                 </div>
               </div>
               <div className="text-right font-mono tabular-nums shrink-0">
@@ -641,20 +732,20 @@ export default function LeaveRequestView({
             </div>
 
             {lastSubmittedRequest && (() => {
-              const picContact = getUnitPicContact(
+              const lastEmp = employeeById.get(lastSubmittedRequest.employeeId);
+              const picInfo = resolveLeaveRequestPic(
+                lastSubmittedRequest,
+                lastEmp,
                 picWaContacts,
-                lastSubmittedRequest.tempatTugas
+                adminAccounts
               );
               const waText = buildLeaveRequestWhatsAppText(
                 lastSubmittedRequest,
-                picContact
+                picInfo
               );
               const waUrl = buildLeaveRequestWhatsAppUrl(
-                picContact?.waNumber,
+                picInfo.waNumber,
                 waText
-              );
-              const unitShort = getShortFacilityName(
-                lastSubmittedRequest.tempatTugas
               );
 
               return (
@@ -668,10 +759,7 @@ export default function LeaveRequestView({
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>
-                        Kirim WhatsApp ke{' '}
-                        {picContact?.picName?.trim()
-                          ? `${picContact.picName.trim()} (${unitShort})`
-                          : `PIC ${unitShort}`}
+                        Kirim WhatsApp ke {picInfo.picName} (PIC {picInfo.unit})
                       </span>
                     </a>
                     <button
@@ -693,16 +781,16 @@ export default function LeaveRequestView({
                     </button>
                   </div>
 
-                  {picContact?.waNumber ? (
+                  {picInfo.waNumber ? (
                     <div className="text-[11px] text-teal-800">
-                      Nomor PIC unit terdaftar:{' '}
+                      Tujuan WA PIC {picInfo.unit} ({picInfo.picName}):{' '}
                       <span className="font-mono font-semibold">
-                        {formatWhatsAppDisplay(picContact.waNumber)}
+                        {formatWhatsAppDisplay(picInfo.waNumber)}
                       </span>
                     </div>
                   ) : (
                     <div className="text-[11px] text-amber-800">
-                      Nomor WhatsApp PIC {unitShort} belum diatur oleh Admin — tombol di atas akan membuka WhatsApp agar Anda dapat memilih kontak PIC unit secara langsung dengan format pesan yang sudah terisi.
+                      Nomor WhatsApp PIC {picInfo.unit} ({picInfo.picName}) belum diatur oleh Admin — tombol di atas akan membuka WhatsApp agar Anda dapat memilih kontak PIC secara langsung dengan format pesan yang sudah terisi.
                     </div>
                   )}
 
@@ -749,29 +837,58 @@ export default function LeaveRequestView({
           </p>
         </div>
 
-        {/* Status Segmented Control */}
-        <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
-          {(
-            [
-              { id: 'pending', label: `Menunggu (${statusCounts.pending})` },
-              { id: 'approved', label: `Disetujui (${statusCounts.approved})` },
-              { id: 'rejected', label: `Ditolak (${statusCounts.rejected})` },
-              { id: 'all', label: `Semua (${statusCounts.all})` },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                statusFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {isUnitScopedPic && normalizedAdmin?.assignedUnits && (
+            <div className="flex items-center gap-1 p-0.5 bg-teal-50 border border-teal-200 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setOnlyMyUnits(true)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  onlyMyUnits
+                    ? 'bg-teal-700 text-white'
+                    : 'text-teal-800 hover:bg-teal-100'
+                }`}
+              >
+                Unit Saya ({normalizedAdmin.assignedUnits.join(', ')})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyMyUnits(false)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  !onlyMyUnits
+                    ? 'bg-teal-700 text-white'
+                    : 'text-teal-800 hover:bg-teal-100'
+                }`}
+              >
+                Semua Unit
+              </button>
+            </div>
+          )}
+
+          {/* Status Segmented Control */}
+          <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+            {(
+              [
+                { id: 'pending', label: `Menunggu (${statusCounts.pending})` },
+                { id: 'approved', label: `Disetujui (${statusCounts.approved})` },
+                { id: 'rejected', label: `Ditolak (${statusCounts.rejected})` },
+                { id: 'all', label: `Semua (${statusCounts.all})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  statusFilter === tab.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -797,6 +914,23 @@ export default function LeaveRequestView({
             );
             const remainingQuota = empQuota - usedAnnual;
 
+            const emp = employeeById.get(req.employeeId);
+            const reqPic = resolveLeaveRequestPic(
+              req,
+              emp,
+              picWaContacts,
+              adminAccounts
+            );
+            const canValidateThis = canAccountValidateUnit(
+              currentAdmin,
+              reqPic.unit
+            );
+            const reqWaText = buildLeaveRequestWhatsAppText(req, reqPic);
+            const reqWaUrl = buildLeaveRequestWhatsAppUrl(
+              reqPic.waNumber,
+              reqWaText
+            );
+
             return (
               <div
                 key={req.id}
@@ -807,6 +941,12 @@ export default function LeaveRequestView({
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="font-display text-sm font-semibold text-slate-900">
                       {req.employeeName}
+                    </span>
+                    <span className="text-slate-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">
+                      {reqPic.unit}
                     </span>
                     <span className="text-slate-300" aria-hidden="true">
                       ·
@@ -838,8 +978,10 @@ export default function LeaveRequestView({
                   </div>
 
                   <div className="text-xs text-slate-500">
-                    {req.tempatTugas} · {req.jadwalJamKerja} ·{' '}
-                    {req.statusKepegawaian} · NIP {req.employeeNip}
+                    {req.tempatTugas} · PIC Validator:{' '}
+                    <strong className="text-slate-700">{reqPic.picName}</strong>{' '}
+                    · {req.jadwalJamKerja} · {req.statusKepegawaian} · NIP{' '}
+                    {req.employeeNip}
                   </div>
 
                   <div className="text-xs text-slate-800 pt-1">
@@ -893,94 +1035,95 @@ export default function LeaveRequestView({
                     </div>
                   )}
 
-                  {(() => {
-                    const reqPic = getUnitPicContact(
-                      picWaContacts,
-                      req.tempatTugas
-                    );
-                    const reqWaText = buildLeaveRequestWhatsAppText(
-                      req,
-                      reqPic
-                    );
-                    const reqWaUrl = buildLeaveRequestWhatsAppUrl(
-                      reqPic?.waNumber,
-                      reqWaText
-                    );
-                    const reqUnitShort = getShortFacilityName(req.tempatTugas);
-                    return (
-                      <div className="pt-1.5 flex flex-wrap items-center gap-2">
-                        <a
-                          href={reqWaUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors whitespace-nowrap"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
-                          <span>
-                            Kirim WA ke{' '}
-                            {reqPic?.picName?.trim()
-                              ? reqPic.picName.trim()
-                              : `PIC ${reqUnitShort}`}
-                          </span>
-                        </a>
-                      </div>
-                    );
-                  })()}
+                  <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                    <a
+                      href={reqWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>
+                        Kirim WA ke {reqPic.picName} (PIC {reqPic.unit})
+                      </span>
+                    </a>
+                  </div>
                 </div>
 
                 {/* Right: Admin / PIC Validation Controls */}
                 {isAdmin && (
                   <div className="w-full lg:w-[290px] shrink-0 space-y-2">
-                    {req.status === 'pending' && (
-                      <>
-                        <input
-                          type="text"
-                          value={noteDrafts[req.id] || ''}
-                          onChange={(e) =>
-                            setNoteDrafts((prev) => ({
-                              ...prev,
-                              [req.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Catatan validasi PIC / Pimpinan (opsional)"
-                          className="w-full h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onApproveRequest(req.id, noteDrafts[req.id] || '')
-                            }
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Setujui &amp; Isi CT</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onRejectRequest(req.id, noteDrafts[req.id] || '')
-                            }
-                            className="inline-flex items-center justify-center gap-1 h-8 px-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>Tolak</span>
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    {req.status === 'approved' && (
-                      <div className="flex lg:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => onRevokeApproval(req.id)}
-                          className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-colors whitespace-nowrap"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Batalkan Persetujuan</span>
-                        </button>
+                    {!canValidateThis ? (
+                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-600 flex items-start gap-2">
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                        <span>
+                          Validasi khusus oleh{' '}
+                          <strong className="text-slate-800">
+                            PIC {reqPic.unit} ({reqPic.picName})
+                          </strong>
+                          .
+                        </span>
                       </div>
+                    ) : (
+                      <>
+                        {req.status === 'pending' && (
+                          <>
+                            <input
+                              type="text"
+                              value={noteDrafts[req.id] || ''}
+                              onChange={(e) =>
+                                setNoteDrafts((prev) => ({
+                                  ...prev,
+                                  [req.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Catatan validasi PIC / Pimpinan (opsional)"
+                              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onApproveRequest(
+                                    req.id,
+                                    noteDrafts[req.id] || ''
+                                  )
+                                }
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Setujui &amp; Isi CT</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRejectRequest(
+                                    req.id,
+                                    noteDrafts[req.id] || ''
+                                  )
+                                }
+                                className="inline-flex items-center justify-center gap-1 h-8 px-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Tolak</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+
+                        {req.status === 'approved' && (
+                          <div className="flex lg:justify-end">
+                            <button
+                              type="button"
+                              onClick={() => onRevokeApproval(req.id)}
+                              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-colors whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Batalkan Persetujuan</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

@@ -7,7 +7,8 @@
     "jabatan": "Dokter Ahli Muda",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "198607192014031004"
+    "nip": "198607192014031004",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-2",
@@ -17,7 +18,8 @@
     "jabatan": "Kepala Subbagian Tata Usaha",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "197305291995031001"
+    "nip": "197305291995031001",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-3",
@@ -27,7 +29,8 @@
     "jabatan": "Dokter Ahli Muda",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "198706252019032014"
+    "nip": "198706252019032014",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-4",
@@ -37,7 +40,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119880305201612659"
+    "nip": "10206119880305201612659",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-5",
@@ -47,7 +51,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK",
-    "nip": "198912152024211031"
+    "nip": "198912152024211031",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-6",
@@ -57,7 +62,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198606082025212136"
+    "nip": "198606082025212136",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-7",
@@ -67,7 +73,8 @@
     "jabatan": "Bidan Penyelia",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "196903201991032005"
+    "nip": "196903201991032005",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-8",
@@ -77,7 +84,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "197701282024212005"
+    "nip": "197701282024212005",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-9",
@@ -87,7 +95,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198712282025212142"
+    "nip": "198712282025212142",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-10",
@@ -97,7 +106,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119840319200802628"
+    "nip": "10206119840319200802628",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-11",
@@ -107,7 +117,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198903272025212155"
+    "nip": "198903272025212155",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-12",
@@ -117,7 +128,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198909122025212152"
+    "nip": "198909122025212152",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-13",
@@ -127,7 +139,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198701132025212137"
+    "nip": "198701132025212137",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-14",
@@ -137,7 +150,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119910108201708668"
+    "nip": "10206119910108201708668",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-15",
@@ -147,7 +161,8 @@
     "jabatan": "Perawat Ahli Muda",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "197310051993031004"
+    "nip": "197310051993031004",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-16",
@@ -157,7 +172,8 @@
     "jabatan": "Perawat Ahli Muda",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "197806271997032001"
+    "nip": "197806271997032001",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-17",
@@ -167,7 +183,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "197912132008012024"
+    "nip": "197912132008012024",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-18",
@@ -177,7 +194,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "197610071997032002"
+    "nip": "197610071997032002",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-19",
@@ -187,7 +205,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "197505101997032002"
+    "nip": "197505101997032002",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-20",
@@ -197,7 +216,8 @@
     "jabatan": "Penelaah Teknis Kebijakan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "198607172010011003"
+    "nip": "198607172010011003",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-21",
@@ -207,7 +227,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "197708042024211006"
+    "nip": "197708042024211006",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-22",
@@ -217,7 +238,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK",
-    "nip": "198008102024211011"
+    "nip": "198008102024211011",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-23",
@@ -227,7 +249,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "198205182025212020"
+    "nip": "198205182025212020",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-24",
@@ -237,7 +260,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "198304302024212015"
+    "nip": "198304302024212015",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-25",
@@ -247,7 +271,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198312222025212067"
+    "nip": "198312222025212067",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-26",
@@ -257,7 +282,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119800109200802624"
+    "nip": "10206119800109200802624",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-27",
@@ -267,7 +293,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198110022025211081"
+    "nip": "198110022025211081",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-28",
@@ -277,7 +304,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198305042025212092"
+    "nip": "198305042025212092",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-29",
@@ -287,7 +315,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198407312025212063"
+    "nip": "198407312025212063",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-30",
@@ -297,7 +326,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "197905122025211099"
+    "nip": "197905122025211099",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-31",
@@ -307,7 +337,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198805092025211194"
+    "nip": "198805092025211194",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-32",
@@ -317,7 +348,8 @@
     "jabatan": "Terapis Gigi dan Mulut Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119930728201806670"
+    "nip": "10206119930728201806670",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-33",
@@ -327,7 +359,8 @@
     "jabatan": "Apoteker Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "198906192019032009"
+    "nip": "198906192019032009",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-34",
@@ -337,7 +370,8 @@
     "jabatan": "Asisten Apoteker Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119970207201806674"
+    "nip": "10206119970207201806674",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-35",
@@ -347,7 +381,8 @@
     "jabatan": "Penelaah Teknis Kebijakan",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "198901232019031013"
+    "nip": "198901232019031013",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-36",
@@ -357,7 +392,8 @@
     "jabatan": "Promosi Kesehatan dan Ilmu Perilaku Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "198511112024212035"
+    "nip": "198511112024212035",
+    "validasiUnitKerja": "UKM"
   },
   {
     "id": "emp-37",
@@ -367,7 +403,8 @@
     "jabatan": "Epidemiolog Kesehatan Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "199103272019031015"
+    "nip": "199103272019031015",
+    "validasiUnitKerja": "UKM"
   },
   {
     "id": "emp-38",
@@ -377,7 +414,8 @@
     "jabatan": "Pranata Laboratorium Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198901012025212320"
+    "nip": "198901012025212320",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-39",
@@ -387,7 +425,8 @@
     "jabatan": "Pengadministrasi Perkantoran",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "197406021998032006"
+    "nip": "197406021998032006",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-40",
@@ -397,7 +436,8 @@
     "jabatan": "Pengolah Data dan Informasi",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198709062025212119"
+    "nip": "198709062025212119",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-41",
@@ -407,7 +447,8 @@
     "jabatan": "Pengolah Data dan Informasi",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119960827201910689"
+    "nip": "10206119960827201910689",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-42",
@@ -417,7 +458,8 @@
     "jabatan": "Pengolah Data dan Informasi",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198301242025211086"
+    "nip": "198301242025211086",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-43",
@@ -427,7 +469,8 @@
     "jabatan": "Pengolah Data dan Informasi",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198904282025211151"
+    "nip": "198904282025211151",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-44",
@@ -437,7 +480,8 @@
     "jabatan": "Penelaah Teknis Kebijakan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "198012092007011009"
+    "nip": "198012092007011009",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-45",
@@ -447,7 +491,8 @@
     "jabatan": "Operator layanan Kesehatan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "197604052009041002"
+    "nip": "197604052009041002",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-46",
@@ -457,7 +502,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038140"
+    "nip": "80038140",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-47",
@@ -467,7 +513,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038343"
+    "nip": "80038343",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-48",
@@ -477,7 +524,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80431215"
+    "nip": "80431215",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-49",
@@ -487,7 +535,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80138897"
+    "nip": "80138897",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-50",
@@ -497,7 +546,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80140741"
+    "nip": "80140741",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-51",
@@ -507,7 +557,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80138896"
+    "nip": "80138896",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-52",
@@ -517,7 +568,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80140742"
+    "nip": "80140742",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-53",
@@ -527,7 +579,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80196602"
+    "nip": "80196602",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-54",
@@ -537,7 +590,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80138900"
+    "nip": "80138900",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-55",
@@ -547,7 +601,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80339183"
+    "nip": "80339183",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-56",
@@ -557,7 +612,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80037843"
+    "nip": "80037843",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-57",
@@ -567,7 +623,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80138888"
+    "nip": "80138888",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-58",
@@ -577,7 +634,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80138887"
+    "nip": "80138887",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-59",
@@ -587,7 +645,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "198811242019031003"
+    "nip": "198811242019031003",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-60",
@@ -597,7 +656,8 @@
     "jabatan": "Ketua Satuan Pelaksana (Kepala Satuan Pengawas Internal)",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "197706232008041001"
+    "nip": "197706232008041001",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-61",
@@ -607,7 +667,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198205192025211107"
+    "nip": "198205192025211107",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-62",
@@ -617,7 +678,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "197906232025211080"
+    "nip": "197906232025211080",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-63",
@@ -627,7 +689,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "198002022007012023"
+    "nip": "198002022007012023",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-64",
@@ -637,7 +700,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PNS",
-    "nip": "198105072008012016"
+    "nip": "198105072008012016",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-65",
@@ -647,7 +711,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PNS",
-    "nip": "197001051994032006"
+    "nip": "197001051994032006",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-66",
@@ -657,7 +722,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK",
-    "nip": "198001012024212024"
+    "nip": "198001012024212024",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-67",
@@ -667,7 +733,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119891005201612655"
+    "nip": "10206119891005201612655",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-68",
@@ -677,7 +744,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198809192025212157"
+    "nip": "198809192025212157",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-69",
@@ -687,7 +755,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119901226202102691"
+    "nip": "10206119901226202102691",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-70",
@@ -697,7 +766,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198806142025212161"
+    "nip": "198806142025212161",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-71",
@@ -707,7 +777,8 @@
     "jabatan": "Asisten Apoteker Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119950610201806680"
+    "nip": "10206119950610201806680",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-72",
@@ -717,7 +788,8 @@
     "jabatan": "Nutrisionis Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119890321201402610"
+    "nip": "10206119890321201402610",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-73",
@@ -727,7 +799,8 @@
     "jabatan": "Pranata Laboratorium Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119961210202008690"
+    "nip": "10206119961210202008690",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-74",
@@ -737,7 +810,8 @@
     "jabatan": "Pengadministrasi umum",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119771203201402647"
+    "nip": "10206119771203201402647",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-75",
@@ -747,7 +821,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038179"
+    "nip": "80038179",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-76",
@@ -757,7 +832,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80431275"
+    "nip": "80431275",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-77",
@@ -767,7 +843,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80339174"
+    "nip": "80339174",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-78",
@@ -777,7 +854,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038071"
+    "nip": "80038071",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-79",
@@ -787,7 +865,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80346641"
+    "nip": "80346641",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-80",
@@ -797,7 +876,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80347414"
+    "nip": "80347414",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-81",
@@ -807,7 +887,8 @@
     "jabatan": "Dokter Ahli Muda",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "198909082019031003"
+    "nip": "198909082019031003",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-82",
@@ -817,7 +898,8 @@
     "jabatan": "Dokter Ahli Muda",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PNS",
-    "nip": "198811052014112001"
+    "nip": "198811052014112001",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-83",
@@ -827,7 +909,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK",
-    "nip": "198806202004211013"
+    "nip": "198806202004211013",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-84",
@@ -837,7 +920,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198509242025211122"
+    "nip": "198509242025211122",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-85",
@@ -847,7 +931,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119700607201906683"
+    "nip": "10206119700607201906683",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-86",
@@ -857,7 +942,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119920514201402638"
+    "nip": "10206119920514201402638",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-87",
@@ -867,7 +953,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK",
-    "nip": "19941108202421205"
+    "nip": "19941108202421205",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-88",
@@ -877,7 +964,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198609112025212137"
+    "nip": "198609112025212137",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-89",
@@ -887,7 +975,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198602122025212139"
+    "nip": "198602122025212139",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-90",
@@ -897,7 +986,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK PW",
-    "nip": "199108012025212187"
+    "nip": "199108012025212187",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-91",
@@ -907,7 +997,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "199507252025212159"
+    "nip": "199507252025212159",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-92",
@@ -917,7 +1008,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "197502021997032002"
+    "nip": "197502021997032002",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-93",
@@ -927,7 +1019,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PNS",
-    "nip": "197610282008012025"
+    "nip": "197610282008012025",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-94",
@@ -937,7 +1030,8 @@
     "jabatan": "Perawat Mahir",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PNS",
-    "nip": "197904062007011021"
+    "nip": "197904062007011021",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-95",
@@ -947,7 +1041,8 @@
     "jabatan": "Terapis Gigi dan Mulut Mahir",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "198810122010012006"
+    "nip": "198810122010012006",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-96",
@@ -957,7 +1052,8 @@
     "jabatan": "Perawat Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119910711201407603"
+    "nip": "10206119910711201407603",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-97",
@@ -967,7 +1063,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119900416201612654"
+    "nip": "10206119900416201612654",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-98",
@@ -977,7 +1074,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198101142025212049"
+    "nip": "198101142025212049",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-99",
@@ -987,7 +1085,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198803122025212185"
+    "nip": "198803122025212185",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-100",
@@ -997,7 +1096,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119900812201612656"
+    "nip": "10206119900812201612656",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-101",
@@ -1007,7 +1107,8 @@
     "jabatan": "Apoteker Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198705182025211155"
+    "nip": "198705182025211155",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-102",
@@ -1017,7 +1118,8 @@
     "jabatan": "Nutrisionis Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119900219201806675"
+    "nip": "10206119900219201806675",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-103",
@@ -1027,7 +1129,8 @@
     "jabatan": "Pranata Laboratorium Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119920801201612657"
+    "nip": "10206119920801201612657",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-104",
@@ -1037,7 +1140,8 @@
     "jabatan": "Pengelola Layanan Kesehatan",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198203042025211113"
+    "nip": "198203042025211113",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-105",
@@ -1047,7 +1151,8 @@
     "jabatan": "Pengadministrasi Perkantoran",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK PW",
-    "nip": "198909152025212175"
+    "nip": "198909152025212175",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-106",
@@ -1057,7 +1162,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038217"
+    "nip": "80038217",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-107",
@@ -1067,7 +1173,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80196192"
+    "nip": "80196192",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-108",
@@ -1077,7 +1184,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80339186"
+    "nip": "80339186",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-109",
@@ -1087,7 +1195,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PPPK PW",
-    "nip": "199205162025211150"
+    "nip": "199205162025211150",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-110",
@@ -1097,7 +1206,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PPPK PW",
-    "nip": "199312282025211125"
+    "nip": "199312282025211125",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-111",
@@ -1107,7 +1217,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80038103"
+    "nip": "80038103",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-112",
@@ -1117,7 +1228,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80025528"
+    "nip": "80025528",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-113",
@@ -1127,7 +1239,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80475904"
+    "nip": "80475904",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-114",
@@ -1137,7 +1250,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80476113"
+    "nip": "80476113",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-115",
@@ -1147,7 +1261,8 @@
     "jabatan": "Penelaah Teknis Kebijakan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "197211241993092001"
+    "nip": "197211241993092001",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-116",
@@ -1157,7 +1272,8 @@
     "jabatan": "Dokter Gigi Ahli Madya",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "198510082011021001"
+    "nip": "198510082011021001",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-117",
@@ -1167,7 +1283,8 @@
     "jabatan": "PJLP Keamanan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80548572"
+    "nip": "80548572",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-118",
@@ -1177,7 +1294,8 @@
     "jabatan": "Terapis Gigi dan Mulut Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119971104202203697"
+    "nip": "10206119971104202203697",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-119",
@@ -1187,7 +1305,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119970725202203696"
+    "nip": "10206119970725202203696",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-120",
@@ -1197,7 +1316,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119990916202210699"
+    "nip": "10206119990916202210699",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-121",
@@ -1207,7 +1327,8 @@
     "jabatan": "Pengadministrasi Perkantoran",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119961112202210698"
+    "nip": "10206119961112202210698",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-122",
@@ -1217,7 +1338,8 @@
     "jabatan": "Tenaga Sanitasi Lingkungan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119990717202306100"
+    "nip": "10206119990717202306100",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-123",
@@ -1227,7 +1349,8 @@
     "jabatan": "PJLP Kebersihan",
     "jadwalJamKerja": "PJLP",
     "statusKepegawaian": "PJLP",
-    "nip": "80734992"
+    "nip": "80734992",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-124",
@@ -1237,7 +1360,8 @@
     "jabatan": "Perekam Medis dan Informasi Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "198912252024211025"
+    "nip": "198912252024211025",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-125",
@@ -1247,7 +1371,8 @@
     "jabatan": "Tenaga Sanitasi Lingkungan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "199510262024212053"
+    "nip": "199510262024212053",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-126",
@@ -1257,7 +1382,8 @@
     "jabatan": "Apoteker Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK",
-    "nip": "199009152024212041"
+    "nip": "199009152024212041",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-127",
@@ -1267,7 +1393,8 @@
     "jabatan": "Pranata Laboratorium Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "199110192024211023"
+    "nip": "199110192024211023",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-128",
@@ -1277,7 +1404,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "1020619890518202406102"
+    "nip": "1020619890518202406102",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-129",
@@ -1287,7 +1415,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119960226202406103"
+    "nip": "10206119960226202406103",
+    "validasiUnitKerja": "Pustu Lancang"
   },
   {
     "id": "emp-130",
@@ -1297,7 +1426,8 @@
     "jabatan": "Nutrisionis Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119990901202406104"
+    "nip": "10206119990901202406104",
+    "validasiUnitKerja": "UKM"
   },
   {
     "id": "emp-131",
@@ -1307,7 +1437,8 @@
     "jabatan": "Nutrisionis Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119980516202406105"
+    "nip": "10206119980516202406105",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-132",
@@ -1317,7 +1448,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "199605192025062009"
+    "nip": "199605192025062009",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-133",
@@ -1327,7 +1459,8 @@
     "jabatan": "Penata Kelola Layanan Kesehatan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "199810182025062014"
+    "nip": "199810182025062014",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-134",
@@ -1337,7 +1470,8 @@
     "jabatan": "Pengolah Pelayanan Kesehatan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "199312082025061006"
+    "nip": "199312082025061006",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-135",
@@ -1347,7 +1481,8 @@
     "jabatan": "Psikolog Klinis Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "199512082025062009"
+    "nip": "199512082025062009",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-136",
@@ -1357,7 +1492,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PNS",
-    "nip": "199004012025062003"
+    "nip": "199004012025062003",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-137",
@@ -1367,7 +1503,8 @@
     "jabatan": "Penata Kelola Layanan Kesehatan",
     "jadwalJamKerja": "Manajemen",
     "statusKepegawaian": "PNS",
-    "nip": "199902082025062004"
+    "nip": "199902082025062004",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-138",
@@ -1377,7 +1514,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119971225202506106"
+    "nip": "10206119971225202506106",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-139",
@@ -1387,7 +1525,8 @@
     "jabatan": "Dokter Gigi Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119931213202506107"
+    "nip": "10206119931213202506107",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-140",
@@ -1397,7 +1536,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206120001208202506108"
+    "nip": "10206120001208202506108",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-141",
@@ -1407,7 +1547,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119991130202506109"
+    "nip": "10206119991130202506109",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-142",
@@ -1417,7 +1558,8 @@
     "jabatan": "Pranata Laboratorium Kesehatan Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119980111202506110"
+    "nip": "10206119980111202506110",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-143",
@@ -1427,7 +1569,8 @@
     "jabatan": "Pengadministrasi umum",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206120000606202506111"
+    "nip": "10206120000606202506111",
+    "validasiUnitKerja": "ADMEN"
   },
   {
     "id": "emp-144",
@@ -1437,7 +1580,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "198203202025212019"
+    "nip": "198203202025212019",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-145",
@@ -1447,7 +1591,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "PPPK",
-    "nip": "197705062025212016"
+    "nip": "197705062025212016",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-146",
@@ -1457,7 +1602,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "PPPK",
-    "nip": "198007132025212026"
+    "nip": "198007132025212026",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-147",
@@ -1467,7 +1613,8 @@
     "jabatan": "Nutrisionis Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "199209022025211041"
+    "nip": "199209022025211041",
+    "validasiUnitKerja": "UKM"
   },
   {
     "id": "emp-148",
@@ -1477,7 +1624,8 @@
     "jabatan": "Asisten Apoteker Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "199310202025212051"
+    "nip": "199310202025212051",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-149",
@@ -1487,7 +1635,8 @@
     "jabatan": "Asisten Apoteker Terampil",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "PPPK",
-    "nip": "197001102025212007"
+    "nip": "197001102025212007",
+    "validasiUnitKerja": "Pustu Pari"
   },
   {
     "id": "emp-150",
@@ -1497,7 +1646,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119981214202506112"
+    "nip": "10206119981214202506112",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-151",
@@ -1507,7 +1657,8 @@
     "jabatan": "Dokter Gigi Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119970924202506113"
+    "nip": "10206119970924202506113",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-152",
@@ -1517,7 +1668,8 @@
     "jabatan": "Apoteker Ahli Pertama",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206120010410202506114"
+    "nip": "10206120010410202506114",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-153",
@@ -1527,7 +1679,8 @@
     "jabatan": "Perawat Terampil",
     "jadwalJamKerja": "TIM B",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119981028202506115"
+    "nip": "10206119981028202506115",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-154",
@@ -1537,7 +1690,8 @@
     "jabatan": "Pengolah Data dan Informasi",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119951124202506116"
+    "nip": "10206119951124202506116",
+    "validasiUnitKerja": "Pustu Untung Jawa"
   },
   {
     "id": "emp-155",
@@ -1547,7 +1701,8 @@
     "jabatan": "Bidan Terampil",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119931211201806190"
+    "nip": "10206119931211201806190",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-156",
@@ -1557,7 +1712,8 @@
     "jabatan": "Dokter Ahli Pertama",
     "jadwalJamKerja": "TIM A",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206119940504202606191"
+    "nip": "10206119940504202606191",
+    "validasiUnitKerja": "UKP"
   },
   {
     "id": "emp-157",
@@ -1567,6 +1723,7 @@
     "jabatan": "Pengadministrasi Perkantoran",
     "jadwalJamKerja": "Rajal",
     "statusKepegawaian": "NON PNS",
-    "nip": "10206120020618202606192"
+    "nip": "10206120020618202606192",
+    "validasiUnitKerja": "Pustu Pari"
   }
 ]

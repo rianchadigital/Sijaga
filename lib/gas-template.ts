@@ -106,8 +106,9 @@ function setupDatabase() {
         'jadwalJamKerja',
         'statusKepegawaian',
         'nip',
+        'validasiUnitKerja',
       ],
-      widths: [110, 50, 220, 210, 200, 120, 130, 175],
+      widths: [110, 50, 220, 210, 200, 120, 130, 175, 160],
     },
     {
       name: SHEET_NAMES.JADWAL,
@@ -138,8 +139,9 @@ function setupDatabase() {
         'validatedRole',
         'validatedAt',
         'validatorNote',
+        'validasiUnitKerja',
       ],
-      widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200],
+      widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200, 155],
     },
     {
       name: SHEET_NAMES.KODE_SHIFT,
@@ -168,8 +170,20 @@ function setupDatabase() {
     },
     {
       name: SHEET_NAMES.ADMIN,
-      headers: ['id', 'username', 'displayName', 'roleTitle', 'passwordHash'],
-      widths: [140, 140, 220, 200, 340],
+      headers: [
+        'id',
+        'username',
+        'displayName',
+        'roleTitle',
+        'passwordHash',
+        'role',
+        'assignedUnitsJson',
+        'canEditSchedule',
+        'canValidateLeave',
+        'canManageUsers',
+        'waNumber',
+      ],
+      widths: [120, 140, 220, 200, 300, 110, 200, 125, 130, 130, 150],
     },
   ];
 
@@ -422,16 +436,28 @@ function pullAllDatabase_() {
     var jab = String(r.jabatan || '');
     var statusPeg = String(r.statusKepegawaian || 'PNS');
     var rawJadwal = String(r.jadwalJamKerja || '').trim();
-    var isPjlp = statusPeg.toUpperCase() === 'PJLP' || jab.toUpperCase().indexOf('PJLP') === 0;
+    var upperJadwal = rawJadwal.toUpperCase();
+    var isPjlp =
+      statusPeg.toUpperCase() === 'PJLP' ||
+      jab.toUpperCase().indexOf('PJLP') !== -1;
+    var resolvedJadwal = rawJadwal;
+    if (upperJadwal === 'PJLP') {
+      resolvedJadwal = 'PJLP';
+    } else if (isPjlp && (!rawJadwal || upperJadwal === 'MANAJEMEN' || upperJadwal === 'NORMAL')) {
+      resolvedJadwal = 'PJLP';
+    } else if (!resolvedJadwal) {
+      resolvedJadwal = 'Manajemen';
+    }
     return {
       id: String(r.id || ''),
       no: Number(r.no) || 0,
       nama: String(r.nama || ''),
       tempatTugas: String(r.tempatTugas || ''),
       jabatan: jab,
-      jadwalJamKerja: rawJadwal || (isPjlp ? 'PJLP' : 'Manajemen'),
+      jadwalJamKerja: resolvedJadwal,
       statusKepegawaian: statusPeg,
       nip: String(r.nip || ''),
+      validasiUnitKerja: String(r.validasiUnitKerja || '').trim(),
     };
   }).filter(function (e) { return e.id && e.nama; });
 
@@ -466,6 +492,7 @@ function pullAllDatabase_() {
       employeeName: String(r.employeeName || ''),
       employeeNip: String(r.employeeNip || ''),
       tempatTugas: String(r.tempatTugas || ''),
+      validasiUnitKerja: r.validasiUnitKerja ? String(r.validasiUnitKerja).trim() : undefined,
       jadwalJamKerja: String(r.jadwalJamKerja || ''),
       statusKepegawaian: String(r.statusKepegawaian || ''),
       leaveCode: String(r.leaveCode || 'CT') === 'IZIN' ? 'IZIN' : 'CT',
@@ -526,12 +553,29 @@ function pullAllDatabase_() {
 
   // Baca akun Admin/PIC global (DB_ADMIN)
   var adminAccounts = readTableObjects_(ss.getSheetByName(SHEET_NAMES.ADMIN)).map(function (r) {
+    var parsedUnits = [];
+    try {
+      if (r.assignedUnitsJson) {
+        parsedUnits = JSON.parse(String(r.assignedUnitsJson));
+      }
+    } catch (e) {
+      parsedUnits = [];
+    }
+    var hasEditCol = r.canEditSchedule !== '' && r.canEditSchedule !== undefined && r.canEditSchedule !== null;
+    var hasValCol = r.canValidateLeave !== '' && r.canValidateLeave !== undefined && r.canValidateLeave !== null;
+    var hasManageCol = r.canManageUsers !== '' && r.canManageUsers !== undefined && r.canManageUsers !== null;
     return {
       id: String(r.id || ''),
       username: String(r.username || ''),
       displayName: String(r.displayName || ''),
       roleTitle: String(r.roleTitle || 'PIC Kepegawaian'),
       passwordHash: String(r.passwordHash || ''),
+      role: r.role ? String(r.role) : undefined,
+      assignedUnits: Array.isArray(parsedUnits) ? parsedUnits : [],
+      canEditSchedule: hasEditCol ? (r.canEditSchedule === true || String(r.canEditSchedule).toLowerCase() === 'true') : undefined,
+      canValidateLeave: hasValCol ? (r.canValidateLeave === true || String(r.canValidateLeave).toLowerCase() === 'true') : undefined,
+      canManageUsers: hasManageCol ? (r.canManageUsers === true || String(r.canManageUsers).toLowerCase() === 'true') : undefined,
+      waNumber: r.waNumber ? String(r.waNumber).replace(/^'/, '').trim() : '',
     };
   }).filter(function (a) { return a.id && a.username && a.passwordHash; });
 
@@ -571,8 +615,12 @@ function pushAllDatabase_(payload) {
   var holidays = Array.isArray(payload.holidays) ? payload.holidays : [];
   var adminAccounts = Array.isArray(payload.adminAccounts) ? payload.adminAccounts : [];
 
-  // 1. Tulis DB_PEGAWAI
+  // 1. Tulis DB_PEGAWAI (pastikan header kolom ke-9 validasiUnitKerja tersedia)
   if (employees.length > 0) {
+    var empSheet = ss.getSheetByName(SHEET_NAMES.PEGAWAI);
+    if (empSheet && empSheet.getLastColumn() < 9) {
+      empSheet.getRange(1, 9).setValue('validasiUnitKerja').setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+    }
     var empRows = employees.map(function (e) {
       return [
         e.id || '',
@@ -583,9 +631,10 @@ function pushAllDatabase_(payload) {
         e.jadwalJamKerja || '',
         e.statusKepegawaian || '',
         "'" + String(e.nip || ''),
+        e.validasiUnitKerja || '',
       ];
     });
-    overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PEGAWAI), empRows);
+    overwriteSheetRows_(empSheet, empRows);
   }
 
   // Index pegawai untuk memperkaya kolom nama & unit di DB_JADWAL
@@ -621,7 +670,11 @@ function pushAllDatabase_(payload) {
   }
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.JADWAL), jadwalRows);
 
-  // 3. Tulis DB_PERMOHONAN_CUTI
+  // 3. Tulis DB_PERMOHONAN_CUTI (pastikan kolom ke-21 validasiUnitKerja tersedia)
+  var cutiSheet = ss.getSheetByName(SHEET_NAMES.CUTI);
+  if (cutiSheet && cutiSheet.getLastColumn() < 21) {
+    cutiSheet.getRange(1, 21).setValue('validasiUnitKerja').setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+  }
   var cutiRows = leaveRequests.map(function (r) {
     return [
       r.id || '',
@@ -644,9 +697,10 @@ function pushAllDatabase_(payload) {
       r.validatedRole || '',
       r.validatedAt || '',
       r.validatorNote || '',
+      r.validasiUnitKerja || '',
     ];
   });
-  overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.CUTI), cutiRows);
+  overwriteSheetRows_(cutiSheet, cutiRows);
 
   // 4. Tulis DB_KODE_SHIFT
   if (shiftCodes.length > 0) {
@@ -681,8 +735,25 @@ function pushAllDatabase_(payload) {
   ];
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.PENGATURAN), settingRows);
 
-  // 7. Tulis DB_ADMIN (global admin/PIC accounts)
+  // 7. Tulis DB_ADMIN (global admin/PIC accounts + hak akses & nomor WA)
   if (adminAccounts.length > 0) {
+    var adminSheet = ss.getSheetByName(SHEET_NAMES.ADMIN);
+    if (adminSheet && adminSheet.getLastColumn() < 11) {
+      var adminHeaders = [
+        'id',
+        'username',
+        'displayName',
+        'roleTitle',
+        'passwordHash',
+        'role',
+        'assignedUnitsJson',
+        'canEditSchedule',
+        'canValidateLeave',
+        'canManageUsers',
+        'waNumber',
+      ];
+      adminSheet.getRange(1, 1, 1, adminHeaders.length).setValues([adminHeaders]).setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+    }
     var adminRows = adminAccounts.map(function (a) {
       return [
         a.id || '',
@@ -690,9 +761,15 @@ function pushAllDatabase_(payload) {
         a.displayName || '',
         a.roleTitle || 'PIC Kepegawaian',
         a.passwordHash || '',
+        a.role || 'pic',
+        JSON.stringify(Array.isArray(a.assignedUnits) ? a.assignedUnits : []),
+        a.canEditSchedule !== false,
+        a.canValidateLeave !== false,
+        Boolean(a.canManageUsers),
+        "'" + String(a.waNumber || ''),
       ];
     });
-    overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.ADMIN), adminRows);
+    overwriteSheetRows_(adminSheet, adminRows);
   }
 
   var newVersion = bumpDbVersion_();
@@ -738,6 +815,10 @@ function appendLeaveRequest_(req) {
     }
   }
 
+  if (sheet.getLastColumn() < 21) {
+    sheet.getRange(1, 21).setValue('validasiUnitKerja').setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+  }
+
   sheet.appendRow([
     reqId,
     req.employeeId || '',
@@ -759,6 +840,7 @@ function appendLeaveRequest_(req) {
     req.validatedRole || '',
     req.validatedAt || '',
     req.validatorNote || '',
+    req.validasiUnitKerja || '',
   ]);
 
   var newVersion = bumpDbVersion_();
