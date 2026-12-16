@@ -23,6 +23,7 @@ import {
   ShiftCodeConfig,
 } from '@/lib/types';
 import {
+  getSelectableYears,
   getShortFacilityName,
   INDONESIAN_MONTHS,
 } from '@/lib/schedule-defaults';
@@ -250,7 +251,7 @@ export default function ReportsView({
                   mode === 'annual' ? 'w-full' : 'w-[86px] shrink-0'
                 }`}
               >
-                {[2025, 2026, 2027, 2028].map((y) => (
+                {getSelectableYears(filters.year).map((y) => (
                   <option key={y} value={y}>
                     {y}
                   </option>

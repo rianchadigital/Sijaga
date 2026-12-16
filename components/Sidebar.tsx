@@ -2,15 +2,17 @@
 
 import React from 'react';
 import {
-  CalendarDays,
-  CalendarCheck2,
-  ClipboardList,
   BarChart3,
+  CalendarCheck2,
+  CalendarDays,
+  ClipboardList,
   FileBarChart2,
   FilePenLine,
+  LogIn,
+  LogOut,
   ShieldCheck,
-  Users,
   SlidersHorizontal,
+  Users,
   X,
 } from 'lucide-react';
 import { ActiveTab, AdminAccount, Employee } from '@/lib/types';
@@ -40,7 +42,8 @@ interface SidebarProps {
   canValidateLeave: boolean;
   canManageUsers: boolean;
   currentAdmin: AdminAccount | null;
-  onSecretAdminTrigger: () => void;
+  onOpenAdminLogin: () => void;
+  onLogoutAdmin: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -111,13 +114,11 @@ export default function Sidebar({
   canValidateLeave,
   canManageUsers,
   currentAdmin,
-  onSecretAdminTrigger,
+  onOpenAdminLogin,
+  onLogoutAdmin,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
-  const secretTapCountRef = React.useRef(0);
-  const secretTapLastTimeRef = React.useRef(0);
-
   const visibleNavItems = React.useMemo(
     () =>
       NAV_ITEMS.filter((item) => {
@@ -150,39 +151,23 @@ export default function Sidebar({
     return orderedKeys.map((g) => [g, map.get(g) || 0] as [string, number]);
   }, [employees]);
 
-  const handleFooterSecretTap = () => {
-    if (isAdmin) return;
-    const now = Date.now();
-    if (now - secretTapLastTimeRef.current > 900) {
-      secretTapCountRef.current = 1;
-    } else {
-      secretTapCountRef.current += 1;
-    }
-    secretTapLastTimeRef.current = now;
-
-    if (secretTapCountRef.current >= 3) {
-      secretTapCountRef.current = 0;
-      onSecretAdminTrigger();
-    }
-  };
-
   const content = (
-    <div className="flex h-full flex-col bg-white border-r border-slate-200">
+    <div className="flex h-full flex-col bg-[#0C1B24] text-slate-200 border-r border-slate-800/80">
       {/* Brand Lockup */}
-      <div className="flex items-center justify-between min-h-[60px] px-4 py-2.5 border-b border-slate-200 shrink-0 gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-4 h-4" />
+      <div className="flex items-center justify-between min-h-[64px] px-5 py-3 border-b border-white/10 shrink-0 gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-500 to-teal-700 text-white flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(13,148,136,0.35)]">
+            <ShieldCheck className="w-[18px] h-[18px]" />
           </div>
           <div className="min-w-0">
-            <div className="font-display text-[15px] font-bold tracking-tight text-slate-900 leading-tight truncate">
+            <div className="font-display text-[16px] font-bold tracking-tight text-white leading-tight truncate">
               SIJAGA
             </div>
             <div
-              className="text-[10.5px] text-slate-500 leading-tight truncate mt-0.5"
+              className="text-[11px] text-slate-400 leading-tight truncate mt-0.5 tracking-[0.01em]"
               title="Sistem Informasi Jam Kerja dan Cuti Pegawai"
             >
-              Sistem Jam Kerja &amp; Cuti
+              Jam Kerja &amp; Cuti Pegawai
             </div>
           </div>
         </div>
@@ -190,7 +175,7 @@ export default function Sidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Tutup navigasi"
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md focus-visible:outline-2 focus-visible:outline-teal-700 shrink-0"
+          className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-teal-400 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
@@ -211,10 +196,10 @@ export default function Sidebar({
                 onSelectTab(item.id);
                 onCloseMobile();
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-700 ${
+              className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-400 ${
                 isActive
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-teal-600 text-white shadow-[0_6px_18px_-6px_rgba(13,148,136,0.65)]'
+                  : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               <Icon
@@ -222,11 +207,13 @@ export default function Sidebar({
                   isActive ? 'text-white' : 'text-slate-400'
                 }`}
               />
-              <span className="truncate flex-1 text-left">{displayLabel}</span>
+              <span className="truncate flex-1 text-left tracking-[0.005em]">
+                {displayLabel}
+              </span>
               {item.id === 'leave-calendar' && leaveCountThisMonth > 0 && (
                 <span
                   className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${
-                    isActive ? 'text-teal-100' : 'text-pink-700'
+                    isActive ? 'text-teal-100' : 'text-rose-300'
                   }`}
                 >
                   {leaveCountThisMonth}
@@ -236,10 +223,10 @@ export default function Sidebar({
                 canValidateLeave &&
                 pendingLeaveCount > 0 && (
                   <span
-                    className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                    className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                       isActive
                         ? 'bg-white/20 text-white'
-                        : 'bg-amber-600 text-white'
+                        : 'bg-amber-500 text-slate-950'
                     }`}
                   >
                     {pendingLeaveCount}
@@ -251,8 +238,8 @@ export default function Sidebar({
       </nav>
 
       {/* Facility Quick Filter List */}
-      <div className="px-4 py-4 border-t border-slate-200 flex-1 overflow-y-auto">
-        <div className="text-xs font-semibold text-slate-500 mb-2.5 px-1">
+      <div className="px-4 py-4 border-t border-white/10 flex-1 overflow-y-auto dark-scroll">
+        <div className="text-[11px] font-semibold text-slate-400 mb-2 px-1.5 tracking-[0.02em]">
           Tempat Tugas
         </div>
         <div className="space-y-0.5">
@@ -262,14 +249,14 @@ export default function Sidebar({
               onQuickFilterFacility('');
               onCloseMobile();
             }}
-            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
               selectedFacility === ''
-                ? 'bg-slate-100 text-slate-900 font-semibold'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                ? 'bg-white/10 text-white font-semibold'
+                : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
             }`}
           >
             <span className="truncate">Semua Lokasi</span>
-            <span className="font-mono tabular-nums text-slate-500 shrink-0">
+            <span className="font-mono tabular-nums text-slate-400 shrink-0">
               {employees.length}
             </span>
           </button>
@@ -285,14 +272,14 @@ export default function Sidebar({
                   onCloseMobile();
                 }}
                 title={facility}
-                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
                   active
-                    ? 'bg-teal-50 text-teal-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-teal-500/20 text-teal-200 font-semibold'
+                    : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <span className="truncate">{getShortFacilityName(facility)}</span>
-                <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                <span className="font-mono tabular-nums text-slate-400 shrink-0">
                   {count}
                 </span>
               </button>
@@ -301,9 +288,9 @@ export default function Sidebar({
         </div>
 
         {/* Interactive Group Summary (Status Jam Kerja / Kelompok Jadwal) */}
-        <div className="mt-6 pt-4 border-t border-slate-100">
-          <div className="text-xs font-semibold text-slate-500 mb-2 px-1">
-            Ringkasan Kelompok Jadwal
+        <div className="mt-5 pt-4 border-t border-white/10">
+          <div className="text-[11px] font-semibold text-slate-400 mb-2 px-1.5 tracking-[0.02em]">
+            Kelompok Jadwal
           </div>
           <div className="space-y-0.5">
             <button
@@ -312,14 +299,14 @@ export default function Sidebar({
                 onQuickFilterJadwalGroup('');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
                 selectedJadwalGroup === ''
-                  ? 'bg-slate-100 text-slate-900 font-semibold'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  ? 'bg-white/10 text-white font-semibold'
+                  : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
               }`}
             >
               <span className="truncate">Semua Kelompok</span>
-              <span className="font-mono tabular-nums text-slate-500 shrink-0">
+              <span className="font-mono tabular-nums text-slate-400 shrink-0">
                 {employees.length}
               </span>
             </button>
@@ -335,14 +322,14 @@ export default function Sidebar({
                     onCloseMobile();
                   }}
                   title={`Filter Status Jam Kerja: ${group}`}
-                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
                     active
-                      ? 'bg-teal-50 text-teal-900 font-semibold'
-                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      ? 'bg-teal-500/20 text-teal-200 font-semibold'
+                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   <span className="truncate">{group}</span>
-                  <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                  <span className="font-mono tabular-nums text-slate-400 shrink-0">
                     {count}
                   </span>
                 </button>
@@ -352,33 +339,58 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* Subtle Institutional Footer (discreet 3-click entry on quiet agency line) */}
-      <div className="px-5 py-3.5 border-t border-slate-200 text-xs text-slate-500 shrink-0">
-        {isAdmin && currentAdmin && (
-          <div className="mb-2.5 pb-2.5 border-b border-slate-100">
-            <div className="text-[11px] font-semibold text-teal-700 truncate">
-              {currentAdmin.displayName}
+      {/* Account Action & Institutional Footer */}
+      <div className="px-4 py-3.5 border-t border-white/10 text-xs shrink-0 space-y-3 bg-[#09151D]">
+        {isAdmin && currentAdmin ? (
+          <div className="space-y-2">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-teal-300 truncate">
+                {currentAdmin.displayName}
+              </div>
+              <div className="text-[11px] text-slate-300 truncate">
+                {currentAdmin.roleTitle}
+              </div>
+              <div className="text-[10.5px] text-slate-400 truncate mt-0.5">
+                {isCoordinatorRole(currentAdmin)
+                  ? 'Akses: Edit Jadwal Saja'
+                  : canAccountEditSchedule(currentAdmin)
+                    ? 'Akses: Setting Jadwal & Validasi'
+                    : 'Akses: Validasi Cuti (Jadwal Lihat Saja)'}
+              </div>
             </div>
-            <div className="text-[10.5px] text-slate-500 truncate">
-              {currentAdmin.roleTitle}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate mt-0.5">
-              {isCoordinatorRole(currentAdmin)
-                ? 'Akses: Edit Jadwal Saja'
-                : canAccountEditSchedule(currentAdmin)
-                  ? 'Akses: Setting Jadwal & Validasi'
-                  : 'Akses: Validasi Cuti (Jadwal Lihat Saja)'}
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onLogoutAdmin();
+                onCloseMobile();
+              }}
+              className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-rose-200 bg-rose-500/15 border border-rose-400/25 hover:bg-rose-500/25 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar Akun</span>
+            </button>
           </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onOpenAdminLogin();
+            }}
+            className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-teal-600 hover:bg-teal-500 transition-colors shadow-[0_4px_14px_rgba(13,148,136,0.3)] whitespace-nowrap"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Login Admin / PIC</span>
+          </button>
         )}
-        <div className="font-medium text-slate-700 truncate">
-          PKM Kepulauan Seribu Selatan
-        </div>
-        <div
-          onClick={handleFooterSecretTap}
-          className="mt-0.5 text-[11px] text-slate-400 select-none"
-        >
-          Dinas Kesehatan Provinsi DKI Jakarta
+
+        <div className="pt-2.5 border-t border-white/10">
+          <div className="font-medium text-slate-200 truncate text-[11.5px]">
+            PKM Kepulauan Seribu Selatan
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-slate-400 truncate">
+            Dinas Kesehatan Provinsi DKI Jakarta
+          </div>
         </div>
       </div>
     </div>
@@ -387,7 +399,7 @@ export default function Sidebar({
   return (
     <>
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:block w-[248px] shrink-0 h-screen sticky top-0">
+      <aside className="hidden lg:block w-[256px] shrink-0 h-screen sticky top-0">
         {content}
       </aside>
 
@@ -395,11 +407,11 @@ export default function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative w-[264px] max-w-[85vw] h-full z-10">
+          <aside className="relative w-[276px] max-w-[85vw] h-full z-10 shadow-2xl">
             {content}
           </aside>
         </div>

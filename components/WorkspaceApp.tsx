@@ -24,6 +24,7 @@ import {
   DEFAULT_SHIFT_CODES,
   generateEmployeeMonthSchedule,
   generateMonthScheduleForEmployees,
+  getCurrentPeriod,
   getDaysInMonth,
   getMonthKey,
   INDONESIAN_MONTHS,
@@ -71,6 +72,7 @@ import {
 } from '@/lib/gas-client';
 import Sidebar from './Sidebar';
 import TopHeader from './TopHeader';
+import MobileFloatingNav from './MobileFloatingNav';
 import FilterBar from './FilterBar';
 import ScheduleGrid from './ScheduleGrid';
 import LeaveCalendarView from './LeaveCalendarView';
@@ -98,17 +100,20 @@ const DEFAULT_SPREADSHEET_DB: SpreadsheetDbConfig = {
   gasApiToken: '',
 };
 
-const DEFAULT_FILTERS: FilterState = {
-  year: 2026,
-  month: 1, // Januari 2026 (matches uploaded spreadsheet header)
-  tempatTugas: '',
-  jadwalJamKerja: '',
-  statusKepegawaian: '',
-  jabatan: '',
-  shiftCodeFilter: '',
-  shiftCodeDay: 'all',
-  search: '',
-};
+function createDefaultFilters(): FilterState {
+  const { year, month } = getCurrentPeriod();
+  return {
+    year,
+    month,
+    tempatTugas: '',
+    jadwalJamKerja: '',
+    statusKepegawaian: '',
+    jabatan: '',
+    shiftCodeFilter: '',
+    shiftCodeDay: 'all',
+    search: '',
+  };
+}
 
 const ADMIN_ONLY_TABS: ReadonlySet<ActiveTab> = new Set([
   'leave-recap',
@@ -160,18 +165,21 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     const normalizedInit = initialEmployees.map((e) =>
       normalizeEmployeeRecord(e)
     );
+    const { year, month } = getCurrentPeriod();
     return {
-      '2026-01': generateMonthScheduleForEmployees(
+      [getMonthKey(year, month)]: generateMonthScheduleForEmployees(
         normalizedInit,
-        2026,
-        1,
+        year,
+        month,
         DEFAULT_HOLIDAYS
       ),
     };
   });
   const [hydrated, setHydrated] = React.useState(false);
   const [autoRefreshSeconds, setAutoRefreshSeconds] = React.useState(2);
-  const [filters, setFilters] = React.useState<FilterState>(DEFAULT_FILTERS);
+  const [filters, setFilters] = React.useState<FilterState>(() =>
+    createDefaultFilters()
+  );
   const [pendingScheduleEdits, setPendingScheduleEdits] = React.useState(0);
   const [savingSchedule, setSavingSchedule] = React.useState(false);
   const [persistedMonthKeys, setPersistedMonthKeys] = React.useState<string[]>(
@@ -924,7 +932,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleResetFilters = React.useCallback(() => {
     setFilters((prev) => ({
-      ...DEFAULT_FILTERS,
+      ...createDefaultFilters(),
       year: prev.year,
       month: prev.month,
     }));
@@ -2400,15 +2408,16 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     setLeaveSettings(DEFAULT_LEAVE_SETTINGS);
     setLeaveRequests([]);
     setPicWaContacts(getDefaultPicWaContacts());
+    const { year: curYear, month: curMonth } = getCurrentPeriod();
     setSchedules({
-      '2026-01': generateMonthScheduleForEmployees(
+      [getMonthKey(curYear, curMonth)]: generateMonthScheduleForEmployees(
         normalizedInit,
-        2026,
-        1,
+        curYear,
+        curMonth,
         DEFAULT_HOLIDAYS
       ),
     });
-    setFilters(DEFAULT_FILTERS);
+    setFilters(createDefaultFilters());
     scheduleGasPush(true);
     showToast('Data dikembalikan ke spreadsheet awal (157 pegawai).');
   }, [canManageUsers, initialEmployees, scheduleGasPush, showToast]);
@@ -2419,7 +2428,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     !(activeTab === 'leave-request' && !canValidateLeave);
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-[#F4F7F8] text-slate-900">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -2441,7 +2450,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         canValidateLeave={canValidateLeave}
         canManageUsers={canManageUsers}
         currentAdmin={activeAdmin}
-        onSecretAdminTrigger={() => setAdminLoginOpen(true)}
+        onOpenAdminLogin={() => setAdminLoginOpen(true)}
+        onLogoutAdmin={handleLogoutAdmin}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -2452,16 +2462,84 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           year={filters.year}
           month={filters.month}
           isAdmin={isAdmin}
+          currentAdmin={activeAdmin}
           canExportCsv={hasFullAdminMenus}
           canValidateLeave={canValidateLeave}
           isCoordinator={isCoordinator}
+          onOpenAdminLogin={() => setAdminLoginOpen(true)}
           onLogoutAdmin={handleLogoutAdmin}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenPdfExport={() => openPdfModal()}
           onExportCsv={handleExportCsv}
         />
 
-        <main className="flex-1 p-4 lg:p-6 space-y-4 max-w-[1680px] w-full mx-auto">
+        <main className="flex-1 px-3.5 pt-4 pb-24 sm:px-5 lg:p-6 space-y-4 max-w-[1680px] w-full mx-auto">
+          {/* Executive Institutional Overview Strip */}
+          {(activeTab === 'sheet' ||
+            activeTab === 'leave-calendar' ||
+            activeTab === 'leave-request') && (
+            <section
+              aria-label="Ringkasan operasional SIJAGA"
+              className="rounded-2xl bg-gradient-to-br from-[#0C1B24] via-[#102937] to-[#0D4347] text-white px-5 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_-12px_rgba(12,27,36,0.45)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="text-[11px] font-medium text-teal-200/90 tracking-[0.01em] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>PKM Kepulauan Seribu Selatan</span>
+                  <span aria-hidden="true" className="text-white/30">
+                    ·
+                  </span>
+                  <span className="font-mono tabular-nums text-white/90">
+                    {INDONESIAN_MONTHS[filters.month - 1]} {filters.year}
+                  </span>
+                  {activeAdmin && (
+                    <>
+                      <span aria-hidden="true" className="text-white/30">
+                        ·
+                      </span>
+                      <span className="text-teal-200 font-semibold">
+                        {activeAdmin.displayName}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white leading-snug text-balance">
+                  {activeTab === 'sheet'
+                    ? 'Jadwal Jam Kerja & Kehadiran Pegawai'
+                    : activeTab === 'leave-calendar'
+                      ? 'Kalender Cuti & Kesiagaan Personel'
+                      : canValidateLeave
+                        ? 'Permohonan & Validasi Cuti Pegawai'
+                        : 'Portal Pengajuan Cuti Pegawai'}
+                </h1>
+              </div>
+
+              {/* Tabular Operational Counters (Clean unboxed hairline strip) */}
+              <div className="grid grid-cols-3 sm:flex sm:items-center gap-4 sm:gap-6 pt-3 lg:pt-0 border-t lg:border-t-0 border-white/10 shrink-0">
+                <div>
+                  <div className="text-[11px] text-slate-300">Pegawai Aktif</div>
+                  <div className="font-mono tabular-nums text-lg sm:text-xl font-bold text-white leading-tight mt-0.5">
+                    {filteredEmployees.length}
+                    <span className="text-xs font-normal text-slate-400">
+                      /{employees.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="sm:pl-6 sm:border-l sm:border-white/15">
+                  <div className="text-[11px] text-slate-300">Cuti Bulan Ini</div>
+                  <div className="font-mono tabular-nums text-lg sm:text-xl font-bold text-teal-300 leading-tight mt-0.5">
+                    {leaveCountThisMonth}
+                  </div>
+                </div>
+                <div className="sm:pl-6 sm:border-l sm:border-white/15">
+                  <div className="text-[11px] text-slate-300">Menunggu PIC</div>
+                  <div className="font-mono tabular-nums text-lg sm:text-xl font-bold text-amber-300 leading-tight mt-0.5">
+                    {pendingLeaveCount}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {showFilterBar && (
             <FilterBar
               filters={filters}
@@ -2737,7 +2815,30 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         }
       />
 
-      {/* Toast Notification */}
+      {/* Smart Android Floating Bottom Navigation Dock & Sheet */}
+      <MobileFloatingNav
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        leaveCountThisMonth={leaveCountThisMonth}
+        pendingLeaveCount={pendingLeaveCount}
+        isAdmin={isAdmin}
+        canAccessAdminMenus={hasFullAdminMenus}
+        canValidateLeave={canValidateLeave}
+        canManageUsers={canManageUsers}
+        currentAdmin={activeAdmin}
+        facilities={facilities}
+        selectedFacility={filters.tempatTugas}
+        onQuickFilterFacility={(fac) => {
+          handlePatchFilters({ tempatTugas: fac });
+          if (activeTab === 'settings') setActiveTab('sheet');
+        }}
+        onOpenAdminLogin={() => setAdminLoginOpen(true)}
+        onLogoutAdmin={handleLogoutAdmin}
+        onOpenPdfExport={() => openPdfModal()}
+        onExportCsv={handleExportCsv}
+      />
+
+      {/* Toast Notification (positioned cleanly above mobile floating dock) */}
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -2747,7 +2848,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             transition={{ duration: 0.18 }}
             role="status"
             aria-live="polite"
-            className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 bg-slate-900 text-white text-xs font-medium rounded-lg shadow-lg max-w-md"
+            className="fixed bottom-24 inset-x-4 sm:inset-x-auto sm:right-5 lg:bottom-5 z-50 flex items-center gap-2 px-4 py-3 bg-[#0C1B24] text-white text-xs font-medium rounded-xl border border-white/10 shadow-xl max-w-md mx-auto sm:mx-0"
           >
             <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
             <span>{toast}</span>

@@ -121,7 +121,7 @@ const ScheduleRow = React.memo(function ScheduleRow({
       </td>
 
       {/* Sticky Employee Info */}
-      <td className="sticky left-[44px] z-10 bg-white group-hover:bg-slate-50 px-3 py-1.5 border-r border-slate-200 w-[236px] min-w-[236px] max-w-[236px]">
+      <td className="sticky left-[44px] z-10 bg-white group-hover:bg-slate-50 px-2.5 sm:px-3 py-1.5 border-r border-slate-200 w-[172px] min-w-[172px] max-w-[172px] sm:w-[236px] sm:min-w-[236px] sm:max-w-[236px]">
         <div className="flex items-center justify-between gap-1.5">
           <div className="min-w-0">
             <div
@@ -403,7 +403,7 @@ export default function ScheduleGrid({
   return (
     <section
       aria-label="Matriks Jadwal Jam Kerja"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+      className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden flex flex-col"
     >
       {/* Spreadsheet Toolbar (Admin Edit Mode Only) */}
       {!readOnly ? (
@@ -706,7 +706,7 @@ export default function ScheduleGrid({
                 <th className="sticky left-0 z-30 bg-slate-50 px-2.5 py-2 text-center text-[11px] font-semibold text-slate-500 border-r border-slate-200 w-[44px] min-w-[44px]">
                   No
                 </th>
-                <th className="sticky left-[44px] z-30 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-600 border-r border-slate-200 w-[236px] min-w-[236px]">
+                <th className="sticky left-[44px] z-30 bg-slate-50 px-2.5 sm:px-3 py-2 text-[11px] font-semibold text-slate-600 border-r border-slate-200 w-[172px] min-w-[172px] sm:w-[236px] sm:min-w-[236px]">
                   Pegawai · Tempat Tugas · Jadwal
                 </th>
                 {dayMeta.map((d) => (

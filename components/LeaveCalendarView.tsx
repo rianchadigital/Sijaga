@@ -17,6 +17,7 @@ import {
 } from '@/lib/types';
 import {
   formatIsoDate,
+  getCurrentPeriod,
   getDaysInMonth,
   getShortFacilityName,
   INDONESIAN_DAY_SHORT,
@@ -80,8 +81,12 @@ export default function LeaveCalendarView({
   const daysInMonth = getDaysInMonth(year, month);
   const firstDow = new Date(year, month - 1, 1).getDay(); // 0=Sun..6=Sat
   const monthName = INDONESIAN_MONTHS[month - 1];
+  const today = React.useMemo(() => getCurrentPeriod(), []);
+  const isCurrentMonth = year === today.year && month === today.month;
 
-  const [selectedDay, setSelectedDay] = React.useState<number>(1);
+  const [selectedDay, setSelectedDay] = React.useState<number>(() =>
+    year === today.year && month === today.month ? today.day : 1
+  );
   const [quickEmployeeId, setQuickEmployeeId] = React.useState<string>('');
 
   const safeSelectedDay = Math.min(selectedDay, daysInMonth);
@@ -232,7 +237,7 @@ export default function LeaveCalendarView({
       {/* Top 4-Column Metric Strip */}
       <section
         aria-label="Ringkasan kalender cuti bulanan"
-        className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80"
       >
         <div className="p-4 lg:p-5">
           <div className="text-xs font-medium text-slate-500">
@@ -291,7 +296,7 @@ export default function LeaveCalendarView({
         {/* Monthly Leave Calendar Grid */}
         <section
           aria-label="Kalender bulanan pegawai cuti"
-          className="xl:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden"
+          className="xl:col-span-8 bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden"
         >
           <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -303,14 +308,28 @@ export default function LeaveCalendarView({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onGoToSheet}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Buka Sheet Jam Kerja</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onJumpToMonth && !isCurrentMonth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onJumpToMonth(today.year, today.month);
+                    setSelectedDay(today.day);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Bulan Ini</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onGoToSheet}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Buka Sheet Jam Kerja</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* Quick-jump bar when approved leaves exist in other months */}
@@ -372,6 +391,7 @@ export default function LeaveCalendarView({
               const holName = holidayMap.get(day);
               const leaveList = leavesByDay.get(day) || [];
               const isSelected = day === safeSelectedDay;
+              const isToday = isCurrentMonth && day === today.day;
               const overCap = leaveList.length > maxConcurrentAllowed;
 
               return (
@@ -379,7 +399,7 @@ export default function LeaveCalendarView({
                   key={day}
                   type="button"
                   onClick={() => setSelectedDay(day)}
-                  className={`min-h-[104px] p-2 text-left flex flex-col justify-start transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-teal-700 ${
+                  className={`min-h-[82px] sm:min-h-[104px] p-1.5 sm:p-2 text-left flex flex-col justify-start transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-teal-700 ${
                     isSelected
                       ? 'bg-teal-50/70 ring-2 ring-inset ring-teal-700'
                       : holName || isWeekend
@@ -389,12 +409,23 @@ export default function LeaveCalendarView({
                 >
                   {/* Top Row: Day Number + Leave Count */}
                   <div className="w-full flex items-center justify-between gap-1 mb-1">
-                    <span
-                      className={`font-mono tabular-nums text-xs font-semibold ${
-                        holName || isWeekend ? 'text-red-700' : 'text-slate-800'
-                      }`}
-                    >
-                      {day}
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className={`font-mono tabular-nums text-xs font-semibold ${
+                          isToday
+                            ? 'inline-flex items-center justify-center w-5 h-5 rounded-md bg-teal-700 text-white'
+                            : holName || isWeekend
+                              ? 'text-red-700'
+                              : 'text-slate-800'
+                        }`}
+                      >
+                        {day}
+                      </span>
+                      {isToday && (
+                        <span className="text-[10px] font-semibold text-teal-800">
+                          Hari ini
+                        </span>
+                      )}
                     </span>
 
                     {leaveList.length > 0 && (
@@ -455,7 +486,7 @@ export default function LeaveCalendarView({
         {/* Right Side Panel: Selected Day Leave Detail & Quick Assign */}
         <aside
           aria-label="Detail cuti harian"
-          className="xl:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden"
+          className="xl:col-span-4 bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden"
         >
           <div className="px-5 py-3.5 border-b border-slate-200">
             <div className="text-xs text-slate-500">Detail Tanggal Terpilih</div>

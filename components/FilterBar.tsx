@@ -10,7 +10,9 @@ import {
 } from 'lucide-react';
 import { FilterState, ShiftCodeConfig } from '@/lib/types';
 import {
+  getCurrentPeriod,
   getDaysInMonth,
+  getSelectableYears,
   getShortFacilityName,
   INDONESIAN_MONTHS,
 } from '@/lib/schedule-defaults';
@@ -44,6 +46,15 @@ export default function FilterBar({
 }: FilterBarProps) {
   const [showAdvanced, setShowAdvanced] = React.useState(false);
   const daysInMonth = getDaysInMonth(filters.year, filters.month);
+  const currentPeriod = React.useMemo(() => getCurrentPeriod(), []);
+  const selectableYears = React.useMemo(
+    () => getSelectableYears(filters.year),
+    [filters.year]
+  );
+  const minYear = selectableYears[0];
+  const maxYear = selectableYears[selectableYears.length - 1];
+  const isViewingCurrentMonth =
+    filters.year === currentPeriod.year && filters.month === currentPeriod.month;
 
   const activeFilterCount = [
     filters.tempatTugas,
@@ -59,10 +70,10 @@ export default function FilterBar({
     let nextYear = filters.year;
     if (nextMonth < 1) {
       nextMonth = 12;
-      nextYear = Math.max(2025, nextYear - 1);
+      nextYear = Math.max(minYear, nextYear - 1);
     } else if (nextMonth > 12) {
       nextMonth = 1;
-      nextYear = Math.min(2028, nextYear + 1);
+      nextYear = Math.min(maxYear, nextYear + 1);
     }
     onChange({ year: nextYear, month: nextMonth, shiftCodeDay: 'all' });
   };
@@ -70,16 +81,33 @@ export default function FilterBar({
   return (
     <section
       aria-label="Filter data jadwal pegawai"
-      className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+      className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-4 sm:p-5 space-y-3.5"
     >
       {/* Row 1: Primary Filters — Bulan/Tahun, Tempat Tugas, Status Jam Kerja, Pencarian */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
         {/* Month & Year Picker */}
         {showMonthAndShiftFilter && (
           <div className="xl:col-span-3">
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Periode Bulan
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-medium text-slate-600">
+                Periode Bulan
+              </label>
+              {!isViewingCurrentMonth && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      year: currentPeriod.year,
+                      month: currentPeriod.month,
+                      shiftCodeDay: 'all',
+                    })
+                  }
+                  className="text-[11px] font-medium text-teal-700 hover:text-teal-900 hover:underline transition-colors"
+                >
+                  Bulan Ini
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -111,7 +139,7 @@ export default function FilterBar({
                 }
                 className="h-9 w-[76px] px-2 text-xs font-mono tabular-nums font-medium text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700 shrink-0"
               >
-                {[2025, 2026, 2027, 2028].map((y) => (
+                {selectableYears.map((y) => (
                   <option key={y} value={y}>
                     {y}
                   </option>

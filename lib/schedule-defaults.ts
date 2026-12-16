@@ -271,6 +271,47 @@ export function formatIsoDate(year: number, month: number, day: number): string 
 }
 
 /**
+ * Returns the current year, month (1-12), and day (1-31) in WIB (Asia/Jakarta),
+ * matching PKM Kepulauan Seribu Selatan local time and avoiding SSR/client
+ * hydration mismatches.
+ */
+export function getCurrentPeriod(): { year: number; month: number; day: number } {
+  const now = new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const year = Number(parts.find((p) => p.type === 'year')?.value);
+    const month = Number(parts.find((p) => p.type === 'month')?.value);
+    const day = Number(parts.find((p) => p.type === 'day')?.value);
+    if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  } catch {
+    // Fallback to runtime local clock below
+  }
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  };
+}
+
+export function getSelectableYears(activeYear?: number): number[] {
+  const { year: currentYear } = getCurrentPeriod();
+  const minYear = Math.min(2025, currentYear - 1, activeYear ?? currentYear);
+  const maxYear = Math.max(2028, currentYear + 2, activeYear ?? currentYear);
+  const years: number[] = [];
+  for (let y = minYear; y <= maxYear; y++) {
+    years.push(y);
+  }
+  return years;
+}
+
+/**
  * Normalizes any monthKey representation (including Google Sheets Date strings
  * like "Thu Jan 01 2026 00:00:00 GMT+0700" or ISO strings like "2026-01-01T...")
  * into canonical "YYYY-MM" format.

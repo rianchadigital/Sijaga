@@ -33,6 +33,8 @@ import {
   ScheduleStore,
 } from '@/lib/types';
 import {
+  formatIsoDate,
+  getCurrentPeriod,
   getMonthKey,
   getShortFacilityName,
   INDONESIAN_MONTHS,
@@ -155,7 +157,11 @@ export default function LeaveRequestView({
   );
 
   // Form state (Public Employee Input — no login required)
-  const defaultIso = `${year}-${String(month).padStart(2, '0')}-05`;
+  const todayPeriod = React.useMemo(() => getCurrentPeriod(), []);
+  const defaultIso =
+    year === todayPeriod.year && month === todayPeriod.month
+      ? formatIsoDate(todayPeriod.year, todayPeriod.month, todayPeriod.day)
+      : formatIsoDate(year, month, 1);
   const [formFacility, setFormFacility] = React.useState<string>(
     activeFacilityFilter || ''
   );
