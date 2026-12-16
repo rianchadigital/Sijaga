@@ -182,6 +182,24 @@ export default function LeaveCalendarView({
     () => leavesByDay.get(safeSelectedDay) || [],
     [leavesByDay, safeSelectedDay]
   );
+
+  // Lookup replacement employee name for each employee on leave on the selected day
+  const selectedDayReplacementByEmpId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    const targetIso = formatIsoDate(year, month, safeSelectedDay);
+    for (const req of leaveRequests) {
+      if (req.status !== 'approved' || !req.replacementEmployeeName) continue;
+      const matchesDate =
+        Array.isArray(req.dates) && req.dates.length > 0
+          ? req.dates.some((d) => d.iso === targetIso)
+          : req.startDate <= targetIso && targetIso <= req.endDate;
+      if (matchesDate) {
+        map.set(req.employeeId, req.replacementEmployeeName);
+      }
+    }
+    return map;
+  }, [leaveRequests, year, month, safeSelectedDay]);
+
   const selectedDayLeaveIds = React.useMemo(
     () => new Set(selectedDayLeaves.map((item) => item.emp.id)),
     [selectedDayLeaves]
@@ -506,41 +524,51 @@ export default function LeaveCalendarView({
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[300px] overflow-y-auto">
-                  {selectedDayLeaves.map(({ emp, code }) => (
-                    <li
-                      key={emp.id}
-                      className="px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${
-                              code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
-                            }`}
+                  {selectedDayLeaves.map(({ emp, code }) => {
+                    const replacementName = selectedDayReplacementByEmpId.get(
+                      emp.id
+                    );
+                    return (
+                      <li
+                        key={emp.id}
+                        className="px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${
+                                code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
+                              }`}
+                            >
+                              {code}
+                            </span>
+                            <span className="text-xs font-medium text-slate-900 truncate">
+                              {emp.nama}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {getShortFacilityName(emp.tempatTugas)} · {emp.jadwalJamKerja} ·{' '}
+                            {emp.statusKepegawaian}
+                          </div>
+                          {replacementName && (
+                            <div className="text-[11px] text-teal-800 truncate mt-0.5">
+                              Pengganti: <strong className="font-medium">{replacementName}</strong>
+                            </div>
+                          )}
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => onCancelLeave(emp, safeSelectedDay)}
+                            title={`Batalkan ${code} ${emp.nama} tanggal ${safeSelectedDay}`}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded shrink-0 transition-colors"
                           >
-                            {code}
-                          </span>
-                          <span className="text-xs font-medium text-slate-900 truncate">
-                            {emp.nama}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {getShortFacilityName(emp.tempatTugas)} · {emp.jadwalJamKerja} ·{' '}
-                          {emp.statusKepegawaian}
-                        </div>
-                      </div>
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          onClick={() => onCancelLeave(emp, safeSelectedDay)}
-                          title={`Batalkan ${code} ${emp.nama} tanggal ${safeSelectedDay}`}
-                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded shrink-0 transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </li>
-                  ))}
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

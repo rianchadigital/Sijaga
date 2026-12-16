@@ -114,6 +114,10 @@ export interface LeaveRequest {
   totalDays: number;
   reason: string;
   contactPhone: string;
+  replacementEmployeeId?: string;
+  replacementEmployeeName?: string;
+  replacementEmployeeNip?: string;
+  replacementJabatan?: string;
   status: LeaveRequestStatus;
   createdAt: string; // ISO timestamp
   validatedBy?: string;

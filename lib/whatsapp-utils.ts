@@ -143,6 +143,13 @@ export function buildLeaveRequestWhatsAppText(
     `• *Keterangan / Alasan* : ${req.reason}`,
   ];
 
+  if (req.replacementEmployeeName?.trim()) {
+    const repLabel = req.replacementJabatan?.trim()
+      ? `${req.replacementEmployeeName.trim()} (${req.replacementJabatan.trim()})`
+      : req.replacementEmployeeName.trim();
+    lines.push(`• *Pengganti Selama Cuti* : ${repLabel}`);
+  }
+
   if (req.contactPhone?.trim()) {
     lines.push(`• *No. HP Pegawai* : ${req.contactPhone.trim()}`);
   }

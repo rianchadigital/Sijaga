@@ -136,8 +136,12 @@ function setupDatabase() {
         'validatedAt',
         'validatorNote',
         'validasiUnitKerja',
+        'replacementEmployeeId',
+        'replacementEmployeeName',
+        'replacementEmployeeNip',
+        'replacementJabatan',
       ],
-      widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200, 155],
+      widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200, 155, 110, 190, 155, 180],
     },
     {
       name: SHEET_NAMES.KODE_SHIFT,
@@ -338,6 +342,9 @@ function doPost(e) {
     if (action === 'pushAll') {
       return jsonResponse_(pushAllDatabase_(body.payload || {}));
     }
+    if (action === 'saveMonthSchedule') {
+      return jsonResponse_(saveMonthSchedule_(body.payload || {}));
+    }
     if (action === 'submitLeaveRequest') {
       return jsonResponse_(appendLeaveRequest_(body.payload || {}));
     }
@@ -499,12 +506,16 @@ function pullAllDatabase_() {
       dates: Array.isArray(parsedDates) ? parsedDates : [],
       reason: String(r.reason || ''),
       contactPhone: String(r.contactPhone || ''),
-      status: String(r.status || 'pending'),
+      status: String(r.status || 'pending').trim().toLowerCase(),
       createdAt: String(r.createdAt || ''),
       validatedBy: r.validatedBy ? String(r.validatedBy) : undefined,
       validatedRole: r.validatedRole ? String(r.validatedRole) : undefined,
       validatedAt: r.validatedAt ? String(r.validatedAt) : undefined,
       validatorNote: r.validatorNote ? String(r.validatorNote) : undefined,
+      replacementEmployeeId: r.replacementEmployeeId ? String(r.replacementEmployeeId).trim() : undefined,
+      replacementEmployeeName: r.replacementEmployeeName ? String(r.replacementEmployeeName).trim() : undefined,
+      replacementEmployeeNip: r.replacementEmployeeNip ? String(r.replacementEmployeeNip).replace(/^'/, '').trim() : undefined,
+      replacementJabatan: r.replacementJabatan ? String(r.replacementJabatan).trim() : undefined,
     };
   }).filter(function (lr) { return lr.id && lr.employeeId; });
 
@@ -667,10 +678,22 @@ function pushAllDatabase_(payload) {
   }
   overwriteSheetRows_(ss.getSheetByName(SHEET_NAMES.JADWAL), jadwalRows);
 
-  // 3. Tulis DB_PERMOHONAN_CUTI (pastikan kolom ke-21 validasiUnitKerja tersedia)
+  // 3. Tulis DB_PERMOHONAN_CUTI (pastikan kolom ke-21..25 validasiUnitKerja & pengganti cuti tersedia)
   var cutiSheet = ss.getSheetByName(SHEET_NAMES.CUTI);
-  if (cutiSheet && cutiSheet.getLastColumn() < 21) {
-    cutiSheet.getRange(1, 21).setValue('validasiUnitKerja').setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+  if (cutiSheet && cutiSheet.getLastColumn() < 25) {
+    var extraHeaders = [
+      'validasiUnitKerja',
+      'replacementEmployeeId',
+      'replacementEmployeeName',
+      'replacementEmployeeNip',
+      'replacementJabatan',
+    ];
+    cutiSheet
+      .getRange(1, 21, 1, extraHeaders.length)
+      .setValues([extraHeaders])
+      .setBackground(HEADER_BG)
+      .setFontColor(HEADER_FG)
+      .setFontWeight('bold');
   }
   var cutiRows = leaveRequests.map(function (r) {
     return [
@@ -695,6 +718,10 @@ function pushAllDatabase_(payload) {
       r.validatedAt || '',
       r.validatorNote || '',
       r.validasiUnitKerja || '',
+      r.replacementEmployeeId || '',
+      r.replacementEmployeeName || '',
+      "'" + String(r.replacementEmployeeNip || ''),
+      r.replacementJabatan || '',
     ];
   });
   overwriteSheetRows_(cutiSheet, cutiRows);
@@ -788,6 +815,104 @@ function pushAllDatabase_(payload) {
   };
 }
 
+/**
+ * Menyimpan jadwal HANYA untuk 1 bulan spesifik (monthKey: "YYYY-MM") di DB_JADWAL
+ * tanpa menghapus atau menimpa jadwal bulan lain yang sudah tersimpan di database.
+ */
+function saveMonthSchedule_(payload) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(SHEET_NAMES.JADWAL)) {
+    setupDatabase();
+  }
+  var sheet = ss.getSheetByName(SHEET_NAMES.JADWAL);
+  var targetMonthKey = formatMonthKeyCell_(payload.monthKey || '');
+  if (!targetMonthKey) {
+    return { ok: false, error: 'Parameter monthKey tidak valid.' };
+  }
+
+  var monthSchedule =
+    payload.monthSchedule && typeof payload.monthSchedule === 'object'
+      ? payload.monthSchedule
+      : {};
+  var employees = Array.isArray(payload.employees) ? payload.employees : [];
+
+  var empById = {};
+  for (var i = 0; i < employees.length; i++) {
+    empById[employees[i].id] = employees[i];
+  }
+
+  // Pertahankan baris bulan lain di DB_JADWAL
+  var preservedRows = [];
+  var savedMonthsMap = {};
+  var existingValues = sheet.getDataRange().getValues();
+  for (var r = 1; r < existingValues.length; r++) {
+    var row = existingValues[r];
+    var rowMonthKey = formatMonthKeyCell_(row[0]);
+    var rowEmpId = String(row[1] || '').trim();
+    if (!rowMonthKey || !rowEmpId) continue;
+    if (rowMonthKey === targetMonthKey) continue;
+    var normalizedRow = [
+      "'" + rowMonthKey,
+      rowEmpId,
+      String(row[2] || ''),
+      String(row[3] || ''),
+      String(row[4] || ''),
+      String(row[5] || ''),
+    ];
+    for (var d = 1; d <= 31; d++) {
+      normalizedRow.push(String(row[5 + d] || '').trim());
+    }
+    preservedRows.push(normalizedRow);
+    savedMonthsMap[rowMonthKey] = true;
+  }
+
+  // Susun baris baru untuk targetMonthKey
+  var newMonthRows = [];
+  var empIds = Object.keys(monthSchedule);
+  for (var j = 0; j < empIds.length; j++) {
+    var empId = empIds[j];
+    var dayMap = monthSchedule[empId] || {};
+    var empInfo = empById[empId] || {};
+    var outRow = [
+      "'" + targetMonthKey,
+      empId,
+      empInfo.nama || '',
+      empInfo.tempatTugas || '',
+      empInfo.jadwalJamKerja || '',
+      empInfo.statusKepegawaian || '',
+    ];
+    for (var d2 = 1; d2 <= 31; d2++) {
+      outRow.push(dayMap[d2] || dayMap[String(d2)] || '');
+    }
+    newMonthRows.push(outRow);
+  }
+  if (newMonthRows.length > 0) {
+    savedMonthsMap[targetMonthKey] = true;
+  }
+
+  var allRows = preservedRows.concat(newMonthRows);
+  allRows.sort(function (a, b) {
+    var ka = String(a[0] || '');
+    var kb = String(b[0] || '');
+    if (ka < kb) return -1;
+    if (ka > kb) return 1;
+    return String(a[1] || '').localeCompare(String(b[1] || ''));
+  });
+
+  overwriteSheetRows_(sheet, allRows);
+  var newVersion = bumpDbVersion_();
+
+  return {
+    ok: true,
+    spreadsheetName: ss.getName(),
+    monthKey: targetMonthKey,
+    savedRows: newMonthRows.length,
+    savedMonths: Object.keys(savedMonthsMap).sort(),
+    version: newVersion,
+    serverTime: new Date().toISOString(),
+  };
+}
+
 function appendLeaveRequest_(req) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(SHEET_NAMES.CUTI);
@@ -812,8 +937,20 @@ function appendLeaveRequest_(req) {
     }
   }
 
-  if (sheet.getLastColumn() < 21) {
-    sheet.getRange(1, 21).setValue('validasiUnitKerja').setBackground(HEADER_BG).setFontColor(HEADER_FG).setFontWeight('bold');
+  if (sheet.getLastColumn() < 25) {
+    var extraHeadersAppend = [
+      'validasiUnitKerja',
+      'replacementEmployeeId',
+      'replacementEmployeeName',
+      'replacementEmployeeNip',
+      'replacementJabatan',
+    ];
+    sheet
+      .getRange(1, 21, 1, extraHeadersAppend.length)
+      .setValues([extraHeadersAppend])
+      .setBackground(HEADER_BG)
+      .setFontColor(HEADER_FG)
+      .setFontWeight('bold');
   }
 
   sheet.appendRow([
@@ -838,6 +975,10 @@ function appendLeaveRequest_(req) {
     req.validatedAt || '',
     req.validatorNote || '',
     req.validasiUnitKerja || '',
+    req.replacementEmployeeId || '',
+    req.replacementEmployeeName || '',
+    "'" + String(req.replacementEmployeeNip || ''),
+    req.replacementJabatan || '',
   ]);
 
   var newVersion = bumpDbVersion_();
@@ -966,26 +1107,29 @@ function hashPasswordGas_(password) {
 }
 
 /**
- * Mengisi user default Admin Utama, Pimpinan, 6 PIC Validasi Unit Kerja,
+ * Mengisi user default Super Admin, Admin Utama, Pimpinan, 6 PIC Validasi Unit Kerja,
  * dan 2 PIC Koordinator Group TIM A & TIM B ke sheet DB_ADMIN saat pertama kali setup
  * (hanya jika DB_ADMIN masih kosong).
  * Kredensial bawaan:
- *  - admin          / pkmkss2026   (Admin Utama)
- *  - pimpinan       / pimpinan2026 (Kepala Puskesmas / Pimpinan)
- *  - pic_ukm        / sijaga2026   (PIC UKM: Ns. Budiman, S. Kep)
- *  - pic_ukp        / sijaga2026   (PIC UKP: dr. Dedy Hari Irawan)
- *  - pic_admen      / sijaga2026   (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
- *  - pic_pari       / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
- *  - pic_lancang    / sijaga2026   (PIC Pustu Lancang: dr. Markus)
- *  - pic_untungjawa / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
- *  - pic_tima       / sijaga2026   (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
- *  - pic_timb       / sijaga2026   (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
+ *  - superadmin     / superadmin2026 (Super Admin — Akses Penuh Semua Transaksi)
+ *  - admin          / pkmkss2026     (Admin Utama)
+ *  - pimpinan       / pimpinan2026   (Kepala Puskesmas / Pimpinan)
+ *  - pic_ukm        / sijaga2026     (PIC UKM: Ns. Budiman, S. Kep)
+ *  - pic_ukp        / sijaga2026     (PIC UKP: dr. Dedy Hari Irawan)
+ *  - pic_admen      / sijaga2026     (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
+ *  - pic_pari       / sijaga2026     (PIC Pustu Pari: dr. Rahma Qonita)
+ *  - pic_lancang    / sijaga2026     (PIC Pustu Lancang: dr. Markus)
+ *  - pic_untungjawa / sijaga2026     (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ *  - pic_tima       / sijaga2026     (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
+ *  - pic_timb       / sijaga2026     (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
  */
 function seedDefaultAdminAccounts_(sheet) {
+  var superAdminHash = hashPasswordGas_('superadmin2026');
   var adminHash = hashPasswordGas_('pkmkss2026');
   var pimpinanHash = hashPasswordGas_('pimpinan2026');
   var picHash = hashPasswordGas_('sijaga2026');
   var defaults = [
+    ['adm-super', 'superadmin', 'Super Admin SIJAGA', 'Super Admin (Akses Penuh Semua Transaksi)', superAdminHash, 'superadmin', '[]', true, true, true, "'"],
     ['adm-1', 'admin', 'Saeful Muslimin, SKM', 'Admin Utama / Kasubbag TU', adminHash, 'superadmin', '[]', true, true, true, "'"],
     ['adm-2', 'pimpinan', 'dr. Ignatius Dendy Purnama', 'Kepala Puskesmas / Pimpinan', pimpinanHash, 'superadmin', '[]', true, true, true, "'"],
     ['pic-1', 'pic_ukm', 'Ns. Budiman, S. Kep', 'PIC Validasi UKM', picHash, 'pic', '["UKM"]', true, true, false, "'"],

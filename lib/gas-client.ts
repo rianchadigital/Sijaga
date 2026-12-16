@@ -12,6 +12,7 @@ export type GasClientAction =
   | 'pullAll'
   | 'pullIfChanged'
   | 'pushAll'
+  | 'saveMonthSchedule'
   | 'submitLeaveRequest';
 
 export interface GasClientRequest {
@@ -226,4 +227,49 @@ export async function callGasEndpoint(
   }
 
   return parsed;
+}
+
+export type LocalServerDbAction =
+  | 'pullAll'
+  | 'pullIfChanged'
+  | 'pushAll'
+  | 'saveMonthSchedule'
+  | 'submitLeaveRequest';
+
+/**
+ * Calls the built-in Next.js server database (/api/local-db -> data/sijaga-db.json).
+ * Returns null gracefully when hosted on static-only hosting (404/405).
+ */
+export async function callLocalServerDb(
+  action: LocalServerDbAction,
+  payload?: unknown
+): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await fetch(`/api/local-db?t=${Date.now()}`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, payload: payload ?? {} }),
+    });
+    if (res.status === 404 || res.status === 405) {
+      return null;
+    }
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return null;
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        error:
+          typeof data.error === 'string'
+            ? data.error
+            : 'Gagal mengakses database server.',
+      };
+    }
+    return data;
+  } catch {
+    return null;
+  }
 }

@@ -27,6 +27,7 @@ import {
   getDaysInMonth,
   getMonthKey,
   INDONESIAN_MONTHS,
+  normalizeScheduleStore,
   PJLP_DEFAULT_SHIFT_CODES,
   sortJadwalGroups,
 } from '@/lib/schedule-defaults';
@@ -60,9 +61,11 @@ import {
   mergePicWaContactsWithDefaults,
   normalizeAdminAccount,
   normalizeEmployeeRecord,
+  normalizeLeaveRequestStatus,
 } from '@/lib/validation-units';
 import {
   callGasEndpoint,
+  callLocalServerDb,
   loadGlobalGasConfig,
   saveGlobalGasConfigToServer,
 } from '@/lib/gas-client';
@@ -171,6 +174,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const [filters, setFilters] = React.useState<FilterState>(DEFAULT_FILTERS);
   const [pendingScheduleEdits, setPendingScheduleEdits] = React.useState(0);
   const [savingSchedule, setSavingSchedule] = React.useState(false);
+  const [persistedMonthKeys, setPersistedMonthKeys] = React.useState<string[]>(
+    []
+  );
 
   const activeAdmin = React.useMemo(() => {
     if (!currentAdmin) return null;
@@ -228,12 +234,18 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       const hasEmp =
         Array.isArray(pulled.employees) && pulled.employees.length > 0;
-      const hasSchedules =
-        Boolean(pulled.schedules) &&
-        typeof pulled.schedules === 'object' &&
-        Object.keys(pulled.schedules || {}).length > 0;
-      const hasRequests =
-        Array.isArray(pulled.leaveRequests) && pulled.leaveRequests.length > 0;
+      const normalizedSchedules = normalizeScheduleStore(pulled.schedules);
+      const savedKeys = Object.keys(normalizedSchedules).sort();
+      const hasSchedules = savedKeys.length > 0;
+      const normalizedRequests: LeaveRequest[] = Array.isArray(
+        pulled.leaveRequests
+      )
+        ? pulled.leaveRequests.map((lr) => ({
+            ...lr,
+            status: normalizeLeaveRequestStatus(lr.status),
+          }))
+        : [];
+      const hasRequests = normalizedRequests.length > 0;
 
       if (hasEmp) {
         setEmployees(
@@ -242,11 +254,14 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           )
         );
       }
+      if (hasSchedules) {
+        setPersistedMonthKeys(savedKeys);
+      }
       if (
         hasSchedules &&
         (!hasUnsavedScheduleRef.current || Boolean(meta?.recordSyncMeta))
       ) {
-        setSchedules(pulled.schedules as ScheduleStore);
+        setSchedules(normalizedSchedules);
         if (meta?.recordSyncMeta && hasUnsavedScheduleRef.current) {
           hasUnsavedScheduleRef.current = false;
           savedSchedulesSnapshotRef.current = null;
@@ -257,7 +272,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         Array.isArray(pulled.leaveRequests) &&
         (hasRequests || hasEmp || hasSchedules)
       ) {
-        setLeaveRequests(pulled.leaveRequests);
+        setLeaveRequests(normalizedRequests);
       }
       if (Array.isArray(pulled.shiftCodes) && pulled.shiftCodes.length > 0) {
         // Ensure the 4 PJLP shift codes exist even when pulling from an older GAS sheet
@@ -319,7 +334,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   );
 
   // Load default admin accounts, global GAS config (shared across all browsers),
-  // initial database pull from GAS, and secret URL trigger once on mount
+  // initial database pull from GAS (or built-in server DB fallback), and secret URL trigger once on mount
   React.useEffect(() => {
     let active = true;
     Promise.resolve().then(async () => {
@@ -334,6 +349,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         defaultAdminsRef.current = defaults;
         setAdminAccounts(defaults);
         setAutoRefreshSeconds(globalConfig.autoRefreshSeconds || 2);
+
+        let loadedFromRemote = false;
 
         if (globalConfig.gasWebAppUrl) {
           setSpreadsheetDb((prev) => ({
@@ -356,9 +373,33 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 version:
                   typeof res.version === 'string' ? res.version : undefined,
               });
+              loadedFromRemote = true;
             }
           } catch {
-            // Continue gracefully with initial roster if GAS is temporarily unreachable
+            // Fall through to server DB if GAS is temporarily unreachable
+          }
+        }
+
+        // Pull from built-in global server DB (/api/local-db) if GAS is not configured or unreachable
+        if (!loadedFromRemote) {
+          try {
+            const localRes = await callLocalServerDb('pullAll');
+            if (
+              active &&
+              localRes &&
+              localRes.ok &&
+              localRes.data &&
+              typeof localRes.data === 'object'
+            ) {
+              applyRemoteGasData(localRes.data as GasPullResponseData, {
+                version:
+                  typeof localRes.version === 'string'
+                    ? localRes.version
+                    : undefined,
+              });
+            }
+          } catch {
+            // Continue gracefully with initial roster
           }
         }
 
@@ -420,7 +461,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   // Authoritative overlay: ensure every validated/approved leave request (CT / IZIN)
   // is ALWAYS reflected on the schedule & calendar across all browsers, even if DB_JADWAL lags.
   const effectiveSchedules = React.useMemo<ScheduleStore>(() => {
-    const approved = leaveRequests.filter((r) => r.status === 'approved');
+    const approved = leaveRequests.filter(
+      (r) => normalizeLeaveRequestStatus(r.status) === 'approved'
+    );
     if (approved.length === 0) return schedules;
 
     const nextStore: ScheduleStore = { ...schedules };
@@ -531,10 +574,6 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         shouldContinue = false;
         const snap = latestStateRef.current;
         const webAppUrl = (snap.spreadsheetDb.gasWebAppUrl || '').trim();
-        if (!webAppUrl) {
-          pendingPushRef.current = false;
-          return { ok: true };
-        }
 
         const payload: GasDatabasePayload = {
           employees: snap.employees,
@@ -550,6 +589,29 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           picWaContacts: snap.picWaContacts,
           adminAccounts: snap.adminAccounts,
         };
+
+        if (!webAppUrl) {
+          // Persist globally via built-in Next.js server database (/api/local-db)
+          const localRes = await callLocalServerDb('pushAll', payload);
+          if (localRes && localRes.ok) {
+            if (typeof localRes.version === 'string' && localRes.version) {
+              lastDbVersionRef.current = localRes.version;
+            }
+            anySucceeded = true;
+            lastError = undefined;
+          } else {
+            lastError =
+              (localRes && typeof localRes.error === 'string'
+                ? localRes.error
+                : undefined) ||
+              'URL Database GAS belum diatur. Hubungkan Google Apps Script di menu Pengaturan & Database.';
+          }
+          if (pendingPushRef.current) {
+            pendingPushRef.current = false;
+            shouldContinue = true;
+          }
+          continue;
+        }
 
         let pushedThisCycle = false;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -572,6 +634,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
               gasLastSyncedAt: new Date().toISOString(),
               gasLastSyncSummary: 'Sinkronisasi otomatis ke GAS berhasil',
             }));
+            // Also mirror silently to server DB when available
+            void callLocalServerDb('pushAll', payload);
             pushedThisCycle = true;
             anySucceeded = true;
             lastError = undefined;
@@ -606,11 +670,6 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const scheduleGasPush = React.useCallback(
     (immediate = false) => {
-      const webAppUrl = (
-        latestStateRef.current.spreadsheetDb.gasWebAppUrl || ''
-      ).trim();
-      if (!webAppUrl) return;
-
       isPushingRef.current = true;
       if (inFlightPushRef.current) {
         pendingPushRef.current = true;
@@ -630,12 +689,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [flushGasPush]
   );
 
-  // Automatic 2-second auto-refresh & synchronization loop (Database GAS -> App)
+  // Automatic 2-second auto-refresh & synchronization loop (GAS or built-in server DB -> App)
   const activeGasUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
   const activeGasToken = (spreadsheetDb.gasApiToken || '').trim();
 
   React.useEffect(() => {
-    if (!hydrated || !activeGasUrl) return;
+    if (!hydrated) return;
 
     let cancelled = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -645,25 +704,48 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       if (cancelled) return;
       if (!document.hidden && !isPushingRef.current) {
         try {
-          const res = await callGasEndpoint({
-            webAppUrl: activeGasUrl,
-            token: activeGasToken,
-            action: 'pullIfChanged',
-            payload: { lastVersion: lastDbVersionRef.current },
-          });
-          if (!cancelled && !isPushingRef.current && res) {
-            const incomingVer =
-              typeof res.version === 'string' ? res.version : undefined;
-            if (res.changed === true && res.data && typeof res.data === 'object') {
-              applyRemoteGasData(res.data as GasPullResponseData, {
-                spreadsheetName:
-                  typeof res.spreadsheetName === 'string'
-                    ? res.spreadsheetName
-                    : undefined,
-                version: incomingVer,
-              });
-            } else if (incomingVer) {
-              lastDbVersionRef.current = incomingVer;
+          if (activeGasUrl) {
+            const res = await callGasEndpoint({
+              webAppUrl: activeGasUrl,
+              token: activeGasToken,
+              action: 'pullIfChanged',
+              payload: { lastVersion: lastDbVersionRef.current },
+            });
+            if (!cancelled && !isPushingRef.current && res) {
+              const incomingVer =
+                typeof res.version === 'string' ? res.version : undefined;
+              if (res.changed === true && res.data && typeof res.data === 'object') {
+                applyRemoteGasData(res.data as GasPullResponseData, {
+                  spreadsheetName:
+                    typeof res.spreadsheetName === 'string'
+                      ? res.spreadsheetName
+                      : undefined,
+                  version: incomingVer,
+                });
+              } else if (incomingVer) {
+                lastDbVersionRef.current = incomingVer;
+              }
+            }
+          } else {
+            const localRes = await callLocalServerDb('pullIfChanged', {
+              lastVersion: lastDbVersionRef.current,
+            });
+            if (!cancelled && !isPushingRef.current && localRes && localRes.ok) {
+              const incomingVer =
+                typeof localRes.version === 'string'
+                  ? localRes.version
+                  : undefined;
+              if (
+                localRes.changed === true &&
+                localRes.data &&
+                typeof localRes.data === 'object'
+              ) {
+                applyRemoteGasData(localRes.data as GasPullResponseData, {
+                  version: incomingVer,
+                });
+              } else if (incomingVer) {
+                lastDbVersionRef.current = incomingVer;
+              }
             }
           }
         } catch {
@@ -721,7 +803,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const pendingLeaveCount = React.useMemo(() => {
     if (!canValidateLeave) return 0;
-    const pending = leaveRequests.filter((r) => r.status === 'pending');
+    const pending = leaveRequests.filter(
+      (r) => normalizeLeaveRequestStatus(r.status) === 'pending'
+    );
     if (!activeAdmin || activeAdmin.role !== 'pic') {
       return pending.length;
     }
@@ -1149,6 +1233,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const handleSaveScheduleChanges = React.useCallback(async () => {
     if (!canEditSchedule) return;
     setSavingSchedule(true);
+    isPushingRef.current = true;
     try {
       if (pushTimerRef.current) {
         clearTimeout(pushTimerRef.current);
@@ -1158,21 +1243,123 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         await new Promise((r) => setTimeout(r, 150));
       }
 
+      // Ensure the active month schedule is explicitly materialized & saved
+      const monthSnapshot = { ...currentMonthSchedule };
+      const nextRawStore: ScheduleStore = {
+        ...rawSchedulesRef.current,
+        [monthKey]: monthSnapshot,
+      };
+      const nextEffStore: ScheduleStore = {
+        ...effectiveSchedules,
+        [monthKey]: monthSnapshot,
+      };
+      setSchedules(nextRawStore);
       latestStateRef.current = {
         ...latestStateRef.current,
-        schedules: effectiveSchedules,
+        schedules: nextEffStore,
         monthKey,
-        currentMonthSchedule,
+        currentMonthSchedule: monthSnapshot,
       };
 
       const webAppUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+      const monthLabel = `${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}`;
+
       if (webAppUrl) {
-        const res = await flushGasPush();
-        if (!res.ok) {
+        let savedViaGas = false;
+        try {
+          const res = await callGasEndpoint({
+            webAppUrl,
+            token: (spreadsheetDb.gasApiToken || '').trim(),
+            action: 'saveMonthSchedule',
+            payload: {
+              monthKey,
+              monthSchedule: monthSnapshot,
+              employees: latestStateRef.current.employees,
+            },
+          });
+          if (typeof res.version === 'string' && res.version) {
+            lastDbVersionRef.current = res.version;
+          }
+          if (Array.isArray(res.savedMonths)) {
+            setPersistedMonthKeys(
+              (res.savedMonths as string[]).map(String).sort()
+            );
+          } else {
+            setPersistedMonthKeys((prev) =>
+              Array.from(new Set([...prev, monthKey])).sort()
+            );
+          }
+          setSpreadsheetDb((prev) => ({
+            ...prev,
+            gasSpreadsheetName:
+              typeof res.spreadsheetName === 'string'
+                ? res.spreadsheetName
+                : prev.gasSpreadsheetName,
+            gasLastSyncedAt: new Date().toISOString(),
+            gasLastSyncSummary: `Jadwal ${monthLabel} tersimpan di DB_JADWAL`,
+          }));
+          // Mirror silently to server DB
+          void callLocalServerDb('saveMonthSchedule', {
+            monthKey,
+            monthSchedule: monthSnapshot,
+            employees: latestStateRef.current.employees,
+          });
+          savedViaGas = true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          // Backward-compatible fallback for older Code.gs deployments without saveMonthSchedule
+          if (msg.toLowerCase().includes('action post tidak dikenal')) {
+            isPushingRef.current = false;
+            const fallbackRes = await flushGasPush();
+            isPushingRef.current = true;
+            if (fallbackRes.ok) {
+              setPersistedMonthKeys((prev) =>
+                Array.from(new Set([...prev, monthKey])).sort()
+              );
+              savedViaGas = true;
+            } else {
+              showToast(
+                `Gagal menyimpan settingan jadwal ke database GAS: ${fallbackRes.error || 'Periksa koneksi.'}`
+              );
+              return;
+            }
+          } else {
+            showToast(
+              `Gagal menyimpan settingan jadwal ke database GAS: ${msg || 'Periksa koneksi.'}`
+            );
+            return;
+          }
+        }
+        if (!savedViaGas) return;
+      } else {
+        // Persist per-month directly to global server database (/api/local-db -> data/sijaga-db.json)
+        const localRes = await callLocalServerDb('saveMonthSchedule', {
+          monthKey,
+          monthSchedule: monthSnapshot,
+          employees: latestStateRef.current.employees,
+        });
+        if (!localRes || !localRes.ok) {
           showToast(
-            `Gagal menyimpan settingan jadwal ke database GAS: ${res.error || 'Periksa koneksi.'}`
+            `Gagal menyimpan jadwal ${monthLabel}: ${
+              (localRes && typeof localRes.error === 'string'
+                ? localRes.error
+                : undefined) ||
+              'Atur URL Google Apps Script (GAS) di Pengaturan & Database agar penyimpanan aktif permanen.'
+            }`
           );
           return;
+        }
+        if (typeof localRes.version === 'string' && localRes.version) {
+          lastDbVersionRef.current = localRes.version;
+        }
+        if (Array.isArray(localRes.savedMonths)) {
+          setPersistedMonthKeys(
+            (localRes.savedMonths as string[]).map(String).sort()
+          );
+        } else {
+          setPersistedMonthKeys((prev) =>
+            Array.from(new Set([...prev, monthKey])).sort()
+          );
         }
       }
 
@@ -1180,9 +1367,10 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       savedSchedulesSnapshotRef.current = null;
       setPendingScheduleEdits(0);
       showToast(
-        `Settingan jadwal ${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year} berhasil disimpan & disinkronkan ke semua browser.`
+        `Settingan jadwal ${monthLabel} berhasil disimpan ke database & disinkronkan ke semua browser.`
       );
     } finally {
+      isPushingRef.current = false;
       setSavingSchedule(false);
     }
   }, [
@@ -1191,6 +1379,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     monthKey,
     currentMonthSchedule,
     spreadsheetDb.gasWebAppUrl,
+    spreadsheetDb.gasApiToken,
     flushGasPush,
     filters.month,
     filters.year,
@@ -1401,11 +1590,23 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             if (typeof res.version === 'string' && res.version) {
               lastDbVersionRef.current = res.version;
             }
+            void callLocalServerDb('submitLeaveRequest', newReq);
           })
           .catch(() => {
             showToast(
               'Permohonan cuti tampil sementara, namun gagal mengirim ke Google Sheets. Periksa koneksi internet.'
             );
+          })
+          .finally(() => {
+            isPushingRef.current = false;
+          });
+      } else {
+        isPushingRef.current = true;
+        callLocalServerDb('submitLeaveRequest', newReq)
+          .then((res) => {
+            if (res && typeof res.version === 'string' && res.version) {
+              lastDbVersionRef.current = res.version;
+            }
           })
           .finally(() => {
             isPushingRef.current = false;
@@ -1493,6 +1694,14 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
       setSchedules(nextRawStore);
       setLeaveRequests(nextLeaveRequests);
+      const affectedMonths = Array.from(
+        new Set(reqDates.map((d) => getMonthKey(d.year, d.month)))
+      );
+      if (affectedMonths.length > 0) {
+        setPersistedMonthKeys((prev) =>
+          Array.from(new Set([...prev, ...affectedMonths])).sort()
+        );
+      }
 
       latestStateRef.current = {
         ...latestStateRef.current,
@@ -2086,7 +2295,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           );
         }
         if (parsed.schedules && typeof parsed.schedules === 'object') {
-          setSchedules(parsed.schedules as ScheduleStore);
+          const normalizedImportSched = normalizeScheduleStore(parsed.schedules);
+          setSchedules(normalizedImportSched);
+          setPersistedMonthKeys(Object.keys(normalizedImportSched).sort());
         }
         if (Array.isArray(parsed.shiftCodes) && parsed.shiftCodes.length > 0) {
           setShiftCodes(parsed.shiftCodes as ShiftCodeConfig[]);
@@ -2104,7 +2315,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           }));
         }
         if (Array.isArray(parsed.leaveRequests)) {
-          setLeaveRequests(parsed.leaveRequests as LeaveRequest[]);
+          setLeaveRequests(
+            (parsed.leaveRequests as LeaveRequest[]).map((lr) => ({
+              ...lr,
+              status: normalizeLeaveRequestStatus(lr.status),
+            }))
+          );
         }
         if (parsed.picWaContacts && typeof parsed.picWaContacts === 'object') {
           setPicWaContacts(
@@ -2266,7 +2482,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
           <AnimatePresence mode="wait">
             <motion.div
-              key={`${activeTab}-${isCoordinator ? 'coord' : isAdmin ? 'admin' : 'public'}`}
+              key={`${activeTab}-${activeAdmin?.id || 'public'}`}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
@@ -2302,6 +2518,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     isSaving={savingSchedule}
                     onSaveSchedule={handleSaveScheduleChanges}
                     onDiscardChanges={handleDiscardScheduleChanges}
+                    savedMonthKeys={persistedMonthKeys}
+                    isCurrentMonthSaved={persistedMonthKeys.includes(monthKey)}
+                    onSelectSavedMonth={(y, m) =>
+                      handlePatchFilters({ year: y, month: m })
+                    }
                   />
                 </div>
               )}

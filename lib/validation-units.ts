@@ -279,37 +279,67 @@ export function resolvePicForValidationUnit(
 }
 
 /**
+ * Normalizes a LeaveRequest status loaded from Google Sheets or JSON so
+ * uppercase/localized values never hide validation controls.
+ */
+export function normalizeLeaveRequestStatus(
+  raw: unknown
+): 'pending' | 'approved' | 'rejected' {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (
+    clean === 'approved' ||
+    clean === 'disetujui' ||
+    clean === 'setuju' ||
+    clean === 'acc'
+  ) {
+    return 'approved';
+  }
+  if (clean === 'rejected' || clean === 'ditolak' || clean === 'tolak') {
+    return 'rejected';
+  }
+  return 'pending';
+}
+
+/**
  * Normalizes an AdminAccount loaded from older 5-column DB_ADMIN sheets
- * so permissions always resolve safely.
+ * or manually edited Google Sheets rows so permissions always resolve safely.
  */
 export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
   const usernameLower = (acc.username || '').trim().toLowerCase();
-  const isLegacySuper =
-    acc.role === 'superadmin' ||
-    (!acc.role &&
+  const rawRoleLower = String(acc.role || '').trim().toLowerCase();
+
+  const isSuper =
+    rawRoleLower === 'superadmin' ||
+    rawRoleLower === 'super_admin' ||
+    rawRoleLower === 'super admin' ||
+    usernameLower === 'superadmin' ||
+    acc.id === 'adm-super' ||
+    (!rawRoleLower &&
       (usernameLower === 'admin' ||
         usernameLower === 'pimpinan' ||
         acc.id === 'adm-1' ||
         acc.id === 'adm-2'));
 
-  const isLegacyCoordinator =
-    acc.role === 'coordinator' ||
-    (!acc.role &&
-      (usernameLower === 'pic_tima' ||
-        usernameLower === 'pic_timb' ||
-        acc.id === 'coord-tima' ||
-        acc.id === 'coord-timb'));
+  const isCoordinator =
+    !isSuper &&
+    (rawRoleLower === 'coordinator' ||
+      rawRoleLower === 'koordinator' ||
+      (!rawRoleLower &&
+        (usernameLower === 'pic_tima' ||
+          usernameLower === 'pic_timb' ||
+          acc.id === 'coord-tima' ||
+          acc.id === 'coord-timb')));
 
-  const role = isLegacySuper
+  const role: AdminAccount['role'] = isSuper
     ? 'superadmin'
-    : isLegacyCoordinator
+    : isCoordinator
       ? 'coordinator'
-      : acc.role || 'pic';
+      : 'pic';
 
   // Infer assigned unit from username if missing on legacy PIC
   let assignedUnits = Array.isArray(acc.assignedUnits)
     ? acc.assignedUnits
-        .map((u) => matchValidationUnitName(u) || u)
+        .map((u) => matchValidationUnitName(String(u)) || String(u).trim())
         .filter(Boolean)
     : [];
 
@@ -320,6 +350,18 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
         break;
       }
     }
+  }
+
+  if (role === 'superadmin') {
+    return {
+      ...acc,
+      role: 'superadmin',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: true,
+      canManageUsers: true,
+      waNumber: (acc.waNumber || '').trim(),
+    };
   }
 
   if (role === 'coordinator') {
@@ -337,16 +379,14 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
 
   return {
     ...acc,
-    role,
-    assignedUnits: role === 'superadmin' ? [] : assignedUnits,
+    role: 'pic',
+    assignedUnits,
     canEditSchedule:
       typeof acc.canEditSchedule === 'boolean' ? acc.canEditSchedule : true,
     canValidateLeave:
       typeof acc.canValidateLeave === 'boolean' ? acc.canValidateLeave : true,
     canManageUsers:
-      typeof acc.canManageUsers === 'boolean'
-        ? acc.canManageUsers
-        : role === 'superadmin',
+      typeof acc.canManageUsers === 'boolean' ? acc.canManageUsers : false,
     waNumber: (acc.waNumber || '').trim(),
   };
 }
@@ -415,10 +455,15 @@ export function canAccountValidateUnit(
   if (!acc) return false;
   const norm = normalizeAdminAccount(acc);
   if (norm.role === 'coordinator') return false;
-  if (!norm.canValidateLeave) return false;
   if (norm.role === 'superadmin') return true;
+  if (!norm.canValidateLeave) return false;
   if (!norm.assignedUnits || norm.assignedUnits.length === 0) return true;
   const target = matchValidationUnitName(rawUnit);
-  if (!target) return true;
-  return norm.assignedUnits.includes(target);
+  const rawLower = (rawUnit || '').trim().toLowerCase();
+  if (!target && !rawLower) return true;
+  return norm.assignedUnits.some((u) => {
+    const normU = matchValidationUnitName(u);
+    if (target && normU) return normU === target;
+    return u.trim().toLowerCase() === rawLower;
+  });
 }

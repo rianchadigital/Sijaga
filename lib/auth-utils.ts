@@ -27,27 +27,42 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Default Admin, Unit PIC & Schedule Coordinator accounts initialized on first load.
+ * Default Super Admin, Admin, Unit PIC & Schedule Coordinator accounts initialized on first load.
  * Default credentials (all changeable in Pengaturan & Database -> Akses Admin & PIC):
- *  - admin           / pkmkss2026   (Admin Utama — Kelola PIC, No. WA & Hak Akses Jadwal)
- *  - pimpinan        / pimpinan2026 (Kepala Puskesmas / Pimpinan)
- *  - pic_ukm         / sijaga2026   (PIC UKM: Ns. Budiman, S. Kep)
- *  - pic_ukp         / sijaga2026   (PIC UKP: dr. Dedy Hari Irawan)
- *  - pic_admen       / sijaga2026   (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
- *  - pic_pari        / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
- *  - pic_lancang     / sijaga2026   (PIC Pustu Lancang: dr. Markus)
- *  - pic_untungjawa  / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
- *  - pic_tima        / sijaga2026   (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
- *  - pic_timb        / sijaga2026   (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
+ *  - superadmin      / superadmin2026 (Super Admin — Akses Penuh Semua Transaksi)
+ *  - admin           / pkmkss2026     (Admin Utama — Kelola PIC, No. WA & Hak Akses Jadwal)
+ *  - pimpinan        / pimpinan2026   (Kepala Puskesmas / Pimpinan)
+ *  - pic_ukm         / sijaga2026     (PIC UKM: Ns. Budiman, S. Kep)
+ *  - pic_ukp         / sijaga2026     (PIC UKP: dr. Dedy Hari Irawan)
+ *  - pic_admen       / sijaga2026     (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
+ *  - pic_pari        / sijaga2026     (PIC Pustu Pari: dr. Rahma Qonita)
+ *  - pic_lancang     / sijaga2026     (PIC Pustu Lancang: dr. Markus)
+ *  - pic_untungjawa  / sijaga2026     (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ *  - pic_tima        / sijaga2026     (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
+ *  - pic_timb        / sijaga2026     (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
  */
 export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
-  const [adminHash, pimpinanHash, picHash] = await Promise.all([
+  const [superAdminHash, adminHash, pimpinanHash, picHash] = await Promise.all([
+    hashPassword('superadmin2026'),
     hashPassword('pkmkss2026'),
     hashPassword('pimpinan2026'),
     hashPassword('sijaga2026'),
   ]);
 
   const coreAdmins: AdminAccount[] = [
+    {
+      id: 'adm-super',
+      username: 'superadmin',
+      displayName: 'Super Admin SIJAGA',
+      roleTitle: 'Super Admin (Akses Penuh Semua Transaksi)',
+      passwordHash: superAdminHash,
+      role: 'superadmin',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: true,
+      canManageUsers: true,
+      waNumber: '',
+    },
     {
       id: 'adm-1',
       username: 'admin',
@@ -127,10 +142,9 @@ export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
 
 /**
  * Merges remote DB_ADMIN rows with default accounts:
- * - If remote DB_ADMIN is empty, falls back to all defaults (admin, pimpinan, 6 PICs, TIM A & TIM B coordinators).
+ * - If remote DB_ADMIN is empty, falls back to all defaults (superadmin, admin, pimpinan, 6 PICs, TIM A & TIM B coordinators).
  * - If remote DB_ADMIN is from a legacy 5-column sheet (no `role` field yet), appends missing defaults.
- * - If remote DB_ADMIN has no coordinator accounts yet (pre-upgrade sheet), appends default TIM A & TIM B coordinators.
- * - Otherwise preserves exact remote DB_ADMIN accounts while guaranteeing at least one superadmin account remains available.
+ * - Guarantees the dedicated `superadmin` account and coordinator accounts remain available on upgraded databases.
  */
 export function mergeAdminAccountsWithDefaults(
   remote: AdminAccount[],
@@ -139,10 +153,10 @@ export function mergeAdminAccountsWithDefaults(
   if (!Array.isArray(remote) || remote.length === 0) {
     return defaults;
   }
-  const hasExplicitRoleSchema = remote.some(
-    (a) =>
-      a.role === 'superadmin' || a.role === 'pic' || a.role === 'coordinator'
-  );
+  const hasExplicitRoleSchema = remote.some((a) => {
+    const r = String(a.role || '').trim().toLowerCase();
+    return r === 'superadmin' || r === 'pic' || r === 'coordinator';
+  });
   let merged = remote.map(normalizeAdminAccount);
 
   if (!hasExplicitRoleSchema) {
@@ -153,6 +167,17 @@ export function mergeAdminAccountsWithDefaults(
       (d) => !existingUsers.has(d.username.trim().toLowerCase())
     );
     return [...merged, ...missingDefaults];
+  }
+
+  // Always ensure dedicated `superadmin` account exists
+  const defaultSuperAdmin = defaults.find(
+    (d) => d.username.trim().toLowerCase() === 'superadmin'
+  );
+  if (
+    defaultSuperAdmin &&
+    !merged.some((a) => a.username.trim().toLowerCase() === 'superadmin')
+  ) {
+    merged = [defaultSuperAdmin, ...merged];
   }
 
   const hasCoordinator = merged.some((a) => a.role === 'coordinator');

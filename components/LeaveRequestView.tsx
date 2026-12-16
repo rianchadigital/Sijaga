@@ -15,6 +15,8 @@ import {
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -51,6 +53,7 @@ import {
 import {
   canAccountValidateUnit,
   normalizeAdminAccount,
+  normalizeLeaveRequestStatus,
   normalizeValidationUnit,
   resolvePicForValidationUnit,
 } from '@/lib/validation-units';
@@ -162,6 +165,13 @@ export default function LeaveRequestView({
   const [empHighlightIdx, setEmpHighlightIdx] = React.useState<number>(0);
   const empComboRef = React.useRef<HTMLDivElement>(null);
 
+  // Replacement employee searchable combobox (sourced directly from database roster)
+  const [replacementEmpId, setReplacementEmpId] = React.useState<string>('');
+  const [repSearch, setRepSearch] = React.useState<string>('');
+  const [repDropdownOpen, setRepDropdownOpen] = React.useState<boolean>(false);
+  const [repHighlightIdx, setRepHighlightIdx] = React.useState<number>(0);
+  const repComboRef = React.useRef<HTMLDivElement>(null);
+
   const subscribeNoop = React.useCallback(() => () => {}, []);
   const appValidationUrl = React.useSyncExternalStore(
     subscribeNoop,
@@ -176,6 +186,12 @@ export default function LeaveRequestView({
         !empComboRef.current.contains(e.target as Node)
       ) {
         setEmpDropdownOpen(false);
+      }
+      if (
+        repComboRef.current &&
+        !repComboRef.current.contains(e.target as Node)
+      ) {
+        setRepDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -220,11 +236,46 @@ export default function LeaveRequestView({
     [allEmployees, selectedEmpId]
   );
 
+  const selectedReplacement = React.useMemo(
+    () => allEmployees.find((e) => e.id === replacementEmpId) || null,
+    [allEmployees, replacementEmpId]
+  );
+
+  const filteredReplacementOptions = React.useMemo(() => {
+    const q = repSearch.trim().toLowerCase();
+    const candidates = allEmployees.filter((emp) => emp.id !== selectedEmpId);
+    const matched = !q
+      ? candidates
+      : candidates.filter((emp) => {
+          const hay = `${emp.no} ${emp.nama} ${emp.nip} ${emp.jabatan} ${emp.tempatTugas} ${emp.validasiUnitKerja || ''} ${emp.statusKepegawaian}`.toLowerCase();
+          return hay.includes(q);
+        });
+    if (!selectedEmployee) return matched;
+    // Prioritize colleagues from the same facility at the top of the list
+    return [...matched].sort((a, b) => {
+      const aSame = a.tempatTugas === selectedEmployee.tempatTugas ? 0 : 1;
+      const bSame = b.tempatTugas === selectedEmployee.tempatTugas ? 0 : 1;
+      if (aSame !== bSame) return aSame - bSame;
+      return a.no - b.no;
+    });
+  }, [allEmployees, selectedEmpId, selectedEmployee, repSearch]);
+
   const handleSelectEmployeeOption = (emp: Employee) => {
     setSelectedEmpId(emp.id);
     setEmpSearch(emp.nama);
     setEmpDropdownOpen(false);
     setEmpHighlightIdx(0);
+    if (replacementEmpId === emp.id) {
+      setReplacementEmpId('');
+      setRepSearch('');
+    }
+  };
+
+  const handleSelectReplacementOption = (emp: Employee) => {
+    setReplacementEmpId(emp.id);
+    setRepSearch(emp.nama);
+    setRepDropdownOpen(false);
+    setRepHighlightIdx(0);
   };
 
   const currentMonthKey = getMonthKey(year, month);
@@ -336,6 +387,18 @@ export default function LeaveRequestView({
       );
       return;
     }
+    if (!selectedReplacement) {
+      setFormError(
+        'Silakan pilih nama pegawai pengganti selama cuti dari database pegawai.'
+      );
+      return;
+    }
+    if (selectedReplacement.id === selectedEmployee.id) {
+      setFormError(
+        'Pegawai pengganti tidak boleh sama dengan pegawai yang mengajukan cuti.'
+      );
+      return;
+    }
     if (!reason.trim()) {
       setFormError('Alasan / keterangan permohonan cuti wajib diisi.');
       return;
@@ -366,6 +429,10 @@ export default function LeaveRequestView({
       totalDays: computedDates.dates.length,
       reason: reason.trim(),
       contactPhone: contactPhone.trim(),
+      replacementEmployeeId: selectedReplacement.id,
+      replacementEmployeeName: selectedReplacement.nama,
+      replacementEmployeeNip: selectedReplacement.nip,
+      replacementJabatan: selectedReplacement.jabatan,
     };
 
     onSubmitRequest(requestPayload);
@@ -378,10 +445,12 @@ export default function LeaveRequestView({
     });
     setCopiedWaText(false);
     setSubmittedNotice(
-      `Permohonan ${leaveCode} atas nama ${selectedEmployee.nama} (${computedDates.dates.length} hari) berhasil dikirim ke PIC ${validationUnit} (${picInfo.picName}).`
+      `Permohonan ${leaveCode} atas nama ${selectedEmployee.nama} (${computedDates.dates.length} hari, pengganti: ${selectedReplacement.nama}) berhasil dikirim ke PIC ${validationUnit} (${picInfo.picName}).`
     );
     setReason('');
     setContactPhone('');
+    setReplacementEmpId('');
+    setRepSearch('');
   };
 
   const handleCopyWaMessage = async (text: string) => {
@@ -398,7 +467,8 @@ export default function LeaveRequestView({
   const filteredRequests = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return leaveRequests.filter((req) => {
-      if (statusFilter !== 'all' && req.status !== statusFilter) return false;
+      const normStatus = normalizeLeaveRequestStatus(req.status);
+      if (statusFilter !== 'all' && normStatus !== statusFilter) return false;
       if (activeFacilityFilter && req.tempatTugas !== activeFacilityFilter) {
         return false;
       }
@@ -410,12 +480,12 @@ export default function LeaveRequestView({
           picWaContacts,
           adminAccounts
         );
-        if (!canAccountValidateUnit(currentAdmin, pic.unit)) {
+        if (!canAccountValidateUnit(normalizedAdmin, pic.unit)) {
           return false;
         }
       }
       if (q) {
-        const hay = `${req.employeeName} ${req.employeeNip} ${req.tempatTugas} ${req.validasiUnitKerja || ''} ${req.reason}`.toLowerCase();
+        const hay = `${req.employeeName} ${req.employeeNip} ${req.tempatTugas} ${req.validasiUnitKerja || ''} ${req.replacementEmployeeName || ''} ${req.reason}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -429,50 +499,61 @@ export default function LeaveRequestView({
     employeeById,
     picWaContacts,
     adminAccounts,
-    currentAdmin,
+    normalizedAdmin,
     searchQuery,
   ]);
 
-  const statusCounts = React.useMemo(() => {
-    let pending = 0;
-    let approved = 0;
-    let rejected = 0;
-    for (const r of leaveRequests) {
-      if (activeFacilityFilter && r.tempatTugas !== activeFacilityFilter) {
-        continue;
-      }
-      if (isUnitScopedPic && onlyMyUnits) {
-        const emp = employeeById.get(r.employeeId);
-        const pic = resolveLeaveRequestPic(
-          r,
-          emp,
-          picWaContacts,
-          adminAccounts
-        );
-        if (!canAccountValidateUnit(currentAdmin, pic.unit)) {
+  const { statusCounts, otherUnitsPendingCount, totalAllRequestsCount } =
+    React.useMemo(() => {
+      let pending = 0;
+      let approved = 0;
+      let rejected = 0;
+      let otherPending = 0;
+      let totalAll = 0;
+
+      for (const r of leaveRequests) {
+        if (activeFacilityFilter && r.tempatTugas !== activeFacilityFilter) {
           continue;
         }
+        const normStatus = normalizeLeaveRequestStatus(r.status);
+        totalAll++;
+        if (isUnitScopedPic && onlyMyUnits) {
+          const emp = employeeById.get(r.employeeId);
+          const pic = resolveLeaveRequestPic(
+            r,
+            emp,
+            picWaContacts,
+            adminAccounts
+          );
+          if (!canAccountValidateUnit(normalizedAdmin, pic.unit)) {
+            if (normStatus === 'pending') otherPending++;
+            continue;
+          }
+        }
+        if (normStatus === 'pending') pending++;
+        else if (normStatus === 'approved') approved++;
+        else if (normStatus === 'rejected') rejected++;
       }
-      if (r.status === 'pending') pending++;
-      else if (r.status === 'approved') approved++;
-      else if (r.status === 'rejected') rejected++;
-    }
-    return {
-      pending,
-      approved,
-      rejected,
-      all: pending + approved + rejected,
-    };
-  }, [
-    leaveRequests,
-    activeFacilityFilter,
-    isUnitScopedPic,
-    onlyMyUnits,
-    employeeById,
-    picWaContacts,
-    adminAccounts,
-    currentAdmin,
-  ]);
+      return {
+        statusCounts: {
+          pending,
+          approved,
+          rejected,
+          all: pending + approved + rejected,
+        },
+        otherUnitsPendingCount: otherPending,
+        totalAllRequestsCount: totalAll,
+      };
+    }, [
+      leaveRequests,
+      activeFacilityFilter,
+      isUnitScopedPic,
+      onlyMyUnits,
+      employeeById,
+      picWaContacts,
+      adminAccounts,
+      normalizedAdmin,
+    ]);
 
   const renderFormSection = () => (
     <section
@@ -854,6 +935,177 @@ export default function LeaveRequestView({
           )}
         </div>
 
+        {/* Pegawai Pengganti Selama Cuti (Diambil dari Database Pegawai) */}
+        <div ref={repComboRef} className="relative">
+          <label
+            htmlFor="req-replacement-search"
+            className="block font-medium text-slate-700 mb-1"
+          >
+            Pegawai Pengganti Selama Cuti (Dari Database Pegawai){' '}
+            <span className="text-red-600">*</span>
+          </label>
+          <div className="relative">
+            <UserCheck className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="req-replacement-search"
+              type="text"
+              role="combobox"
+              aria-expanded={repDropdownOpen}
+              aria-controls="req-replacement-listbox"
+              aria-autocomplete="list"
+              autoComplete="off"
+              value={repSearch}
+              onFocus={() => {
+                setRepDropdownOpen(true);
+                setRepHighlightIdx(0);
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRepSearch(val);
+                setRepDropdownOpen(true);
+                setRepHighlightIdx(0);
+                if (selectedReplacement && val !== selectedReplacement.nama) {
+                  setReplacementEmpId('');
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setRepDropdownOpen(true);
+                  setRepHighlightIdx((prev) =>
+                    filteredReplacementOptions.length === 0
+                      ? 0
+                      : Math.min(prev + 1, filteredReplacementOptions.length - 1)
+                  );
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setRepHighlightIdx((prev) => Math.max(0, prev - 1));
+                } else if (e.key === 'Enter' && repDropdownOpen) {
+                  const target = filteredReplacementOptions[repHighlightIdx];
+                  if (target) {
+                    e.preventDefault();
+                    handleSelectReplacementOption(target);
+                  }
+                } else if (e.key === 'Escape') {
+                  setRepDropdownOpen(false);
+                }
+              }}
+              placeholder="Ketik nama, NIP, jabatan, atau unit pegawai pengganti..."
+              className="w-full h-9 pl-8 pr-14 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+            />
+            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+              {(repSearch || replacementEmpId) && (
+                <button
+                  type="button"
+                  aria-label="Hapus pilihan pegawai pengganti"
+                  onClick={() => {
+                    setReplacementEmpId('');
+                    setRepSearch('');
+                    setRepDropdownOpen(true);
+                    setRepHighlightIdx(0);
+                  }}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Buka daftar pegawai pengganti"
+                onClick={() => setRepDropdownOpen((v) => !v)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    repDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {selectedReplacement && (
+            <div className="mt-1.5 px-3 py-1.5 bg-teal-50/60 border border-teal-200/80 rounded-lg text-[11px] text-teal-950 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-teal-800">Pengganti terpilih:</span>
+              <span className="font-medium">{selectedReplacement.nama}</span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span className="text-slate-600">{selectedReplacement.jabatan}</span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span className="text-slate-600">
+                {getShortFacilityName(selectedReplacement.tempatTugas)}
+              </span>
+            </div>
+          )}
+
+          {repDropdownOpen && (
+            <div
+              id="req-replacement-listbox"
+              role="listbox"
+              className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg overflow-hidden"
+            >
+              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 text-[10.5px] text-slate-500 flex items-center justify-between">
+                <span>
+                  Menampilkan {filteredReplacementOptions.length} pegawai pengganti dari database
+                </span>
+                <span className="font-mono text-slate-400">↑↓ Enter</span>
+              </div>
+              <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                {filteredReplacementOptions.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-slate-500">
+                    Pegawai pengganti &ldquo;{repSearch}&rdquo; tidak ditemukan.
+                  </div>
+                ) : (
+                  filteredReplacementOptions.map((emp, idx) => {
+                    const isSelected = emp.id === replacementEmpId;
+                    const isHighlighted = idx === repHighlightIdx;
+                    const isSameUnit =
+                      selectedEmployee &&
+                      emp.tempatTugas === selectedEmployee.tempatTugas;
+                    return (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onMouseEnter={() => setRepHighlightIdx(idx)}
+                        onClick={() => handleSelectReplacementOption(emp)}
+                        className={`w-full px-3 py-2 text-left transition-colors flex items-start justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-teal-50 text-teal-950'
+                            : isHighlighted
+                              ? 'bg-slate-100 text-slate-900'
+                              : 'bg-white text-slate-800 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium truncate flex items-center gap-1.5">
+                            <span className="font-mono text-slate-400">
+                              {emp.no}.
+                            </span>
+                            <span className="truncate">{emp.nama}</span>
+                            {isSameUnit && (
+                              <span className="text-[9.5px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.2 rounded shrink-0">
+                                1 Lokasi
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                            {emp.jabatan} · {getShortFacilityName(emp.tempatTugas)} ·{' '}
+                            {emp.jadwalJamKerja}
+                          </div>
+                        </div>
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Reason & Contact */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <div className="md:col-span-2">
@@ -1075,13 +1327,77 @@ export default function LeaveRequestView({
         </div>
       </div>
 
+      {/* Active Validator Scope Banner (Visible when logged in as PIC / Super Admin) */}
+      {isAdmin && normalizedAdmin && (
+        <div className="px-5 py-2.5 bg-teal-50/70 border-b border-teal-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-950">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
+            <span>
+              Mode Validasi Aktif:{' '}
+              <strong>{normalizedAdmin.displayName}</strong> (
+              {normalizedAdmin.role === 'superadmin'
+                ? 'Super Admin — Akses Validasi Semua Unit'
+                : `PIC Unit: ${
+                    normalizedAdmin.assignedUnits &&
+                    normalizedAdmin.assignedUnits.length > 0
+                      ? normalizedAdmin.assignedUnits.join(', ')
+                      : 'Semua Unit'
+                  }`}
+              )
+            </span>
+          </div>
+          {isUnitScopedPic && onlyMyUnits && otherUnitsPendingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyMyUnits(false)}
+              className="text-[11px] font-semibold text-teal-800 underline hover:text-teal-950"
+            >
+              Lihat {otherUnitsPendingCount} pengajuan menunggu di unit lain
+            </button>
+          )}
+        </div>
+      )}
+
       {filteredRequests.length === 0 ? (
-        <div className="py-12 px-6 text-center text-xs text-slate-500">
-          Belum ada permohonan cuti pada kategori ini.
+        <div className="py-12 px-6 text-center space-y-3">
+          <div className="text-xs text-slate-500">
+            {isUnitScopedPic && onlyMyUnits
+              ? `Belum ada permohonan cuti (${statusFilter === 'pending' ? 'Menunggu' : statusFilter === 'approved' ? 'Disetujui' : statusFilter === 'rejected' ? 'Ditolak' : 'Semua'}) untuk unit ${normalizedAdmin?.assignedUnits?.join(', ')}.`
+              : 'Belum ada permohonan cuti pada kategori ini.'}
+          </div>
+          {isUnitScopedPic && onlyMyUnits && totalAllRequestsCount > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOnlyMyUnits(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100"
+              >
+                <span>
+                  Tampilkan Semua Unit ({totalAllRequestsCount} total
+                  {otherUnitsPendingCount > 0
+                    ? `, ${otherUnitsPendingCount} menunggu`
+                    : ''}
+                  )
+                </span>
+              </button>
+            </div>
+          )}
+          {statusFilter !== 'all' && statusCounts.all > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                className="text-xs font-medium text-teal-700 hover:underline"
+              >
+                Tampilkan semua status ({statusCounts.all})
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="divide-y divide-slate-200">
           {filteredRequests.map((req) => {
+            const normStatus = normalizeLeaveRequestStatus(req.status);
             const reqYear = req.dates[0]?.year || year;
             const usedAnnual = getEmployeeAnnualLeaveCount(
               schedules,
@@ -1105,7 +1421,7 @@ export default function LeaveRequestView({
               adminAccounts
             );
             const canValidateThis = canAccountValidateUnit(
-              currentAdmin,
+              normalizedAdmin,
               reqPic.unit
             );
             const reqWaText = buildLeaveRequestWhatsAppText(
@@ -1144,19 +1460,19 @@ export default function LeaveRequestView({
                     <span className="text-slate-300" aria-hidden="true">
                       ·
                     </span>
-                    {req.status === 'pending' && (
+                    {normStatus === 'pending' && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
                         <Clock className="w-3.5 h-3.5" />
                         <span>Menunggu Validasi</span>
                       </span>
                     )}
-                    {req.status === 'approved' && (
+                    {normStatus === 'approved' && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Disetujui &amp; Masuk Kalender</span>
                       </span>
                     )}
-                    {req.status === 'rejected' && (
+                    {normStatus === 'rejected' && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
                         <XCircle className="w-3.5 h-3.5" />
                         <span>Ditolak</span>
@@ -1199,6 +1515,23 @@ export default function LeaveRequestView({
                     )}
                   </div>
 
+                  {req.replacementEmployeeName && (
+                    <div className="text-xs text-teal-900 flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <UserCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      <span className="font-medium text-slate-600">
+                        Pengganti Selama Cuti:
+                      </span>
+                      <strong className="font-semibold text-slate-900">
+                        {req.replacementEmployeeName}
+                      </strong>
+                      {req.replacementJabatan && (
+                        <span className="text-[11px] text-slate-500">
+                          ({req.replacementJabatan})
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-0.5">
                     <span>Diajukan: {formatTimestamp(req.createdAt)}</span>
                     <span className="font-mono tabular-nums text-slate-500">
@@ -1234,7 +1567,7 @@ export default function LeaveRequestView({
                         Kirim WA ke {reqPic.picName} (PIC {reqPic.unit})
                       </span>
                     </a>
-                    {req.status === 'approved' &&
+                    {normStatus === 'approved' &&
                       onViewInCalendar &&
                       req.dates.length > 0 && (
                         <button
@@ -1259,7 +1592,7 @@ export default function LeaveRequestView({
 
                 {/* Right: Admin / PIC Validation Controls */}
                 {isAdmin && (
-                  <div className="w-full lg:w-[290px] shrink-0 space-y-2">
+                  <div className="w-full lg:w-[300px] shrink-0 space-y-2">
                     {!canValidateThis ? (
                       <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-600 flex items-start gap-2">
                         <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
@@ -1267,14 +1600,17 @@ export default function LeaveRequestView({
                           Validasi khusus oleh{' '}
                           <strong className="text-slate-800">
                             PIC {reqPic.unit} ({reqPic.picName})
-                          </strong>
-                          .
+                          </strong>{' '}
+                          atau Super Admin.
                         </span>
                       </div>
                     ) : (
                       <>
-                        {req.status === 'pending' && (
-                          <>
+                        {normStatus === 'pending' && (
+                          <div className="p-3 bg-teal-50/50 border border-teal-200 rounded-lg space-y-2">
+                            <div className="text-[11px] font-semibold text-teal-900">
+                              Validasi PIC {reqPic.unit}
+                            </div>
                             <input
                               type="text"
                               value={noteDrafts[req.id] || ''}
@@ -1296,10 +1632,10 @@ export default function LeaveRequestView({
                                     noteDrafts[req.id] || ''
                                   )
                                 }
-                                className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap"
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 h-8.5 px-3 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap"
                               >
                                 <Check className="w-3.5 h-3.5" />
-                                <span>Setujui &amp; Isi CT</span>
+                                <span>Setujui &amp; Isi {req.leaveCode}</span>
                               </button>
                               <button
                                 type="button"
@@ -1309,16 +1645,16 @@ export default function LeaveRequestView({
                                     noteDrafts[req.id] || ''
                                   )
                                 }
-                                className="inline-flex items-center justify-center gap-1 h-8 px-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap"
+                                className="inline-flex items-center justify-center gap-1 h-8.5 px-3 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap"
                               >
                                 <X className="w-3.5 h-3.5" />
                                 <span>Tolak</span>
                               </button>
                             </div>
-                          </>
+                          </div>
                         )}
 
-                        {req.status === 'approved' && (
+                        {normStatus === 'approved' && (
                           <div className="flex lg:justify-end">
                             <button
                               type="button"

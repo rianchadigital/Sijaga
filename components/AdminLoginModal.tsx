@@ -65,7 +65,7 @@ export default function AdminLoginModal({
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-teal-700" />
             <h3 className="font-display text-sm font-semibold text-slate-900">
-              Akses PIC / Admin — SIJAGA
+              Akses Super Admin / PIC — SIJAGA
             </h3>
           </div>
           <button
@@ -80,7 +80,7 @@ export default function AdminLoginModal({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <p className="text-slate-500 leading-relaxed">
-            Masuk sebagai Admin, PIC Unit, PIC Koordinator Group TIM A / TIM B, atau Pimpinan sesuai hak akses masing-masing.
+            Masuk sebagai Super Admin (akses penuh semua transaksi), Admin Utama, PIC Unit, PIC Koordinator Group TIM A / TIM B, atau Pimpinan.
           </p>
 
           <div>

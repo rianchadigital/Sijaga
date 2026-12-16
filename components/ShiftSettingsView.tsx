@@ -1281,7 +1281,11 @@ export default function ShiftSettingsView({
                 Manajemen Akun Pengguna, PIC &amp; Hak Akses Setting Jadwal ({adminAccounts.length})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Atur akun login Admin, PIC unit, dan PIC Koordinator Group TIM A / TIM B, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Akun bawaan: Admin Utama{' '}
+                Atur akun login Super Admin, Admin Utama, PIC unit, dan PIC Koordinator Group TIM A / TIM B, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Akun bawaan: Super Admin{' '}
+                <span className="font-mono font-semibold text-teal-800">
+                  superadmin / superadmin2026
+                </span>{' '}
+                (akses penuh semua transaksi), Admin Utama{' '}
                 <span className="font-mono font-semibold text-slate-700">
                   admin / pkmkss2026
                 </span>
@@ -1338,7 +1342,7 @@ export default function ShiftSettingsView({
                             }`}
                           >
                             {isSuper
-                              ? 'Admin Utama'
+                              ? 'Super Admin (Akses Penuh)'
                               : isCoord
                                 ? 'PIC Koordinator Jadwal'
                                 : 'PIC Unit'}
@@ -1459,7 +1463,9 @@ export default function ShiftSettingsView({
                           }}
                           className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:border-teal-700 disabled:opacity-60"
                         >
-                          <option value="superadmin">Admin Utama</option>
+                          <option value="superadmin">
+                            Super Admin (Semua Transaksi)
+                          </option>
                           <option value="pic">PIC Unit Kerja</option>
                           <option value="coordinator">
                             PIC Koordinator Jadwal (TIM A / TIM B)
@@ -1639,7 +1645,9 @@ export default function ShiftSettingsView({
                     <option value="coordinator">
                       Level: PIC Koordinator Jadwal (TIM A / TIM B)
                     </option>
-                    <option value="superadmin">Level: Admin Utama (Penuh)</option>
+                    <option value="superadmin">
+                      Level: Super Admin (Semua Transaksi)
+                    </option>
                   </select>
 
                   {newAdminAccountRole === 'coordinator' && (

@@ -270,6 +270,97 @@ export function formatIsoDate(year: number, month: number, day: number): string 
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+/**
+ * Normalizes any monthKey representation (including Google Sheets Date strings
+ * like "Thu Jan 01 2026 00:00:00 GMT+0700" or ISO strings like "2026-01-01T...")
+ * into canonical "YYYY-MM" format.
+ */
+export function normalizeMonthKeyString(raw: string): string {
+  const clean = String(raw || '').replace(/^'/, '').trim();
+  if (!clean) return '';
+
+  const isoPrefix = clean.match(/^(\d{4})-(\d{1,2})(?:$|[^\d])/);
+  if (isoPrefix) {
+    const year = Number(isoPrefix[1]);
+    const month = Number(isoPrefix[2]);
+    if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, '0')}`;
+    }
+  }
+
+  const slashPrefix = clean.match(/^(\d{4})\/(\d{1,2})(?:$|[^\d])/);
+  if (slashPrefix) {
+    const year = Number(slashPrefix[1]);
+    const month = Number(slashPrefix[2]);
+    if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = parsed.getMonth() + 1;
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12) {
+      return `${y}-${String(m).padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Normalizes a ScheduleStore received from GAS, server DB, or JSON backup
+ * so month keys are always "YYYY-MM" and day keys are valid integers 1..31.
+ */
+export function normalizeScheduleStore(
+  raw: unknown
+): Record<string, MonthSchedule> {
+  const result: Record<string, MonthSchedule> = {};
+  if (!raw || typeof raw !== 'object') return result;
+
+  for (const [rawKey, rawMonth] of Object.entries(
+    raw as Record<string, unknown>
+  )) {
+    const mKey = normalizeMonthKeyString(rawKey);
+    if (!mKey || !rawMonth || typeof rawMonth !== 'object') continue;
+    const monthMap: MonthSchedule = result[mKey] ? { ...result[mKey] } : {};
+
+    for (const [empId, rawDays] of Object.entries(
+      rawMonth as Record<string, unknown>
+    )) {
+      const cleanEmpId = String(empId || '').trim();
+      if (!cleanEmpId || !rawDays || typeof rawDays !== 'object') continue;
+      const dayRow: Record<number, string> = { ...(monthMap[cleanEmpId] || {}) };
+      for (const [dKey, codeVal] of Object.entries(
+        rawDays as Record<string, unknown>
+      )) {
+        const dNum = Number(String(dKey).replace(/^d/i, ''));
+        if (!Number.isInteger(dNum) || dNum < 1 || dNum > 31) continue;
+        const cleanCode = String(codeVal || '').trim();
+        if (cleanCode) {
+          dayRow[dNum] = cleanCode;
+        }
+      }
+      monthMap[cleanEmpId] = dayRow;
+    }
+
+    if (Object.keys(monthMap).length > 0) {
+      result[mKey] = monthMap;
+    }
+  }
+
+  return result;
+}
+
+export function formatMonthKeyLabel(monthKey: string): string {
+  const parts = monthKey.split('-').map(Number);
+  if (parts.length !== 2 || !parts[0] || !parts[1] || parts[1] < 1 || parts[1] > 12) {
+    return monthKey;
+  }
+  return `${INDONESIAN_MONTHS[parts[1] - 1]} ${parts[0]}`;
+}
+
 export function getShortFacilityName(tempatTugas: string): string {
   if (tempatTugas === 'Puskesmas Kepulauan Seribu Selatan') {
     return 'PKM Kep. Seribu Selatan';

@@ -11,6 +11,7 @@ const ALLOWED_ACTIONS = new Set([
   'pullAll',
   'pullIfChanged',
   'pushAll',
+  'saveMonthSchedule',
   'submitLeaveRequest',
 ]);
 
