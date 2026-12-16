@@ -9,16 +9,20 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   FileCheck2,
   MapPin,
+  MessageCircle,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   SwitchCamera,
-  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -41,6 +45,13 @@ import {
   compressPhotoFromVideo,
   formatWibTimestamp,
 } from '@/lib/photo-utils';
+import {
+  ADMIN_LAPOR_WA_NUMBER,
+  buildFieldReportWhatsAppText,
+  buildFieldReportWhatsAppUrl,
+  formatWhatsAppDisplay,
+  getSijagaLaporPortalUrl,
+} from '@/lib/whatsapp-utils';
 import { exportFieldReportsToCsv, triggerCsvDownload } from '@/lib/csv';
 
 interface FieldReportViewProps {
@@ -184,7 +195,7 @@ export default function FieldReportView({
   const [activityName, setActivityName] = React.useState<string>('');
   const [activityLocation, setActivityLocation] = React.useState<string>('');
 
-  // GPS Coordinates state
+  // GPS Coordinates & Reverse-Geocoded Kelurahan/Kecamatan state
   const [gpsStatus, setGpsStatus] = React.useState<
     'idle' | 'loading' | 'ready' | 'error'
   >('idle');
@@ -192,8 +203,13 @@ export default function FieldReportView({
   const [latitude, setLatitude] = React.useState<number | null>(null);
   const [longitude, setLongitude] = React.useState<number | null>(null);
   const [gpsAccuracy, setGpsAccuracy] = React.useState<number | null>(null);
+  const [gpsKelurahan, setGpsKelurahan] = React.useState<string>('');
+  const [gpsKecamatan, setGpsKecamatan] = React.useState<string>('');
+  const [gpsAddress, setGpsAddress] = React.useState<string>('');
+  const [gpsAddressLoading, setGpsAddressLoading] = React.useState(false);
+  const geoReqIdRef = React.useRef(0);
 
-  // Camera & compressed photo state
+  // Camera & compressed photo state (camera-only, no gallery upload)
   const [cameraActive, setCameraActive] = React.useState(false);
   const [facingMode, setFacingMode] = React.useState<'environment' | 'user'>(
     'environment'
@@ -208,16 +224,19 @@ export default function FieldReportView({
     number | undefined
   >(undefined);
   const [capturedAt, setCapturedAt] = React.useState<string>('');
+  const [verificationCode, setVerificationCode] = React.useState<string>('');
 
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
   const nativeCameraInputRef = React.useRef<HTMLInputElement>(null);
-  const galleryInputRef = React.useRef<HTMLInputElement>(null);
 
   const [formError, setFormError] = React.useState<string | null>(null);
-  const [submittedNotice, setSubmittedNotice] = React.useState<string | null>(
-    null
-  );
+  const [lastSubmittedWa, setLastSubmittedWa] = React.useState<{
+    waUrl: string;
+    waText: string;
+    summary: string;
+  } | null>(null);
+  const [copiedWa, setCopiedWa] = React.useState(false);
 
   // Admin recap filters & photo viewer modal state
   const [scopeAllMonths, setScopeAllMonths] = React.useState(false);
@@ -265,7 +284,7 @@ export default function FieldReportView({
     };
   }, []);
 
-  // Geolocation reader
+  // Geolocation reader + automatic reverse-geocoding for Kelurahan & Kecamatan
   const fetchGpsCoordinates = React.useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGpsStatus('error');
@@ -276,17 +295,50 @@ export default function FieldReportView({
     setGpsError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLatitude(pos.coords.latitude);
-        setLongitude(pos.coords.longitude);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setLatitude(lat);
+        setLongitude(lng);
         setGpsAccuracy(pos.coords.accuracy);
         setGpsStatus('ready');
         setGpsError(null);
+
+        // Fetch authoritative Kelurahan / Kecamatan automatically from coordinates
+        const reqId = ++geoReqIdRef.current;
+        setGpsAddressLoading(true);
+        setGpsKelurahan('');
+        setGpsKecamatan('');
+        setGpsAddress('');
+        fetch(
+          `/api/reverse-geocode?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`
+        )
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (reqId !== geoReqIdRef.current || !data || !data.ok) return;
+            setGpsKelurahan(
+              typeof data.kelurahan === 'string' ? data.kelurahan : ''
+            );
+            setGpsKecamatan(
+              typeof data.kecamatan === 'string' ? data.kecamatan : ''
+            );
+            setGpsAddress(
+              typeof data.fullAddress === 'string' ? data.fullAddress : ''
+            );
+          })
+          .catch(() => {
+            // Keep GPS coordinates even if reverse-geocoding fails transiently
+          })
+          .finally(() => {
+            if (reqId === geoReqIdRef.current) {
+              setGpsAddressLoading(false);
+            }
+          });
       },
       (err) => {
         setGpsStatus('error');
         if (err.code === err.PERMISSION_DENIED) {
           setGpsError(
-            'Izin lokasi (GPS) ditolak. Aktifkan izin lokasi di browser agar titik koordinat terbaca otomatis.'
+            'Izin lokasi (GPS) ditolak. Aktifkan izin lokasi di browser agar titik koordinat & kelurahan/kecamatan terbaca otomatis.'
           );
         } else if (err.code === err.POSITION_UNAVAILABLE) {
           setGpsError('Sinyal lokasi GPS sedang tidak tersedia.');
@@ -378,13 +430,13 @@ export default function FieldReportView({
     }
   };
 
-  const handleCaptureFromLiveVideo = () => {
+  const handleCaptureFromLiveVideo = async () => {
     if (!videoRef.current) return;
     setProcessingPhoto(true);
     setCameraError(null);
     try {
       const now = new Date();
-      const result = compressPhotoFromVideo(videoRef.current, {
+      const result = await compressPhotoFromVideo(videoRef.current, {
         reportType: `${reportType} (${getTypeLabel(reportType)})`,
         employeeName: selectedEmployee?.nama || empSearch || '',
         activityName,
@@ -392,11 +444,15 @@ export default function FieldReportView({
         latitude,
         longitude,
         gpsAccuracy,
+        gpsKelurahan,
+        gpsKecamatan,
+        gpsAddress,
         capturedAtLabel: formatWibTimestamp(now),
       });
       setPhotoDataUrl(result.dataUrl);
       setPhotoOriginalKb(result.originalKb);
       setPhotoCompressedKb(result.compressedKb);
+      setVerificationCode(result.verificationCode);
       setCapturedAt(now.toISOString());
       stopCamera();
     } catch (err) {
@@ -430,11 +486,15 @@ export default function FieldReportView({
         latitude,
         longitude,
         gpsAccuracy,
+        gpsKelurahan,
+        gpsKecamatan,
+        gpsAddress,
         capturedAtLabel: formatWibTimestamp(now),
       });
       setPhotoDataUrl(result.dataUrl);
       setPhotoOriginalKb(result.originalKb);
       setPhotoCompressedKb(result.compressedKb);
+      setVerificationCode(result.verificationCode);
       setCapturedAt(now.toISOString());
       stopCamera();
     } catch (err) {
@@ -446,10 +506,23 @@ export default function FieldReportView({
     }
   };
 
+  const handleCopyWaText = async (text: string) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedWa(true);
+        setTimeout(() => setCopiedWa(false), 2500);
+      }
+    } catch {
+      // Ignore clipboard permission denials cleanly
+    }
+  };
+
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    setSubmittedNotice(null);
+    setLastSubmittedWa(null);
+    setCopiedWa(false);
 
     if (!selectedEmployee) {
       setFormError('Pilih nama pegawai dari daftar database terlebih dahulu.');
@@ -469,10 +542,14 @@ export default function FieldReportView({
     }
     if (!photoDataUrl) {
       setFormError(
-        'Ambil foto langsung dari acara / bukti kegiatan terlebih dahulu.'
+        'Ambil foto langsung dari kamera acara / bukti kegiatan terlebih dahulu.'
       );
       return;
     }
+
+    const trimmedActivityName = activityName.trim();
+    const trimmedActivityLocation = activityLocation.trim();
+    const resolvedCapturedAt = capturedAt || new Date().toISOString();
 
     onSubmitReport({
       employeeId: selectedEmployee.id,
@@ -484,26 +561,68 @@ export default function FieldReportView({
       statusKepegawaian: selectedEmployee.statusKepegawaian,
       reportType,
       activityDate,
-      activityName: activityName.trim(),
-      activityLocation: activityLocation.trim(),
+      activityName: trimmedActivityName,
+      activityLocation: trimmedActivityLocation,
       latitude,
       longitude,
       gpsAccuracy,
-      capturedAt: capturedAt || new Date().toISOString(),
+      gpsKelurahan: gpsKelurahan || undefined,
+      gpsKecamatan: gpsKecamatan || undefined,
+      gpsAddress: gpsAddress || undefined,
+      verificationCode: verificationCode || undefined,
+      capturedAt: resolvedCapturedAt,
       photoDataUrl,
       photoOriginalKb,
       photoCompressedKb,
     });
 
-    setSubmittedNotice(
-      `Laporan ${reportType} (${getTypeLabel(reportType)}) atas nama ${selectedEmployee.nama} untuk tanggal ${formatDateId(activityDate)} berhasil dikirim ke Admin untuk persetujuan.`
+    const appUrl = getSijagaLaporPortalUrl();
+    const waText = buildFieldReportWhatsAppText(
+      {
+        employeeName: selectedEmployee.nama,
+        employeeNip: selectedEmployee.nip,
+        tempatTugas: selectedEmployee.tempatTugas,
+        reportType,
+        activityDate,
+        activityName: trimmedActivityName,
+        activityLocation: trimmedActivityLocation,
+        latitude,
+        longitude,
+        gpsKelurahan,
+        gpsKecamatan,
+        gpsAddress,
+        verificationCode,
+      },
+      appUrl
     );
+    const waUrl = buildFieldReportWhatsAppUrl(waText, ADMIN_LAPOR_WA_NUMBER);
+
+    setLastSubmittedWa({
+      waUrl,
+      waText,
+      summary: `Laporan ${reportType} (${getTypeLabel(reportType)}) atas nama ${selectedEmployee.nama} untuk tanggal ${formatDateId(activityDate)} berhasil dikirim ke Admin.`,
+    });
+
+    // Launch WhatsApp directly to Admin (08568282297) via safe anchor element
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = waUrl;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } catch {
+      // Fallback button in confirmation panel remains clickable
+    }
+
     setActivityName('');
     setActivityLocation('');
     setPhotoDataUrl('');
     setPhotoOriginalKb(undefined);
     setPhotoCompressedKb(undefined);
     setCapturedAt('');
+    setVerificationCode('');
   };
 
   // Filtered reports for Admin Recap & Public recent tracker
@@ -520,7 +639,7 @@ export default function FieldReportView({
         return false;
       }
       if (q) {
-        const hay = `${r.employeeName} ${r.employeeNip} ${r.tempatTugas} ${r.reportType} ${r.activityName} ${r.activityLocation}`.toLowerCase();
+        const hay = `${r.employeeName} ${r.employeeNip} ${r.tempatTugas} ${r.reportType} ${r.activityName} ${r.activityLocation} ${r.gpsKelurahan || ''} ${r.gpsKecamatan || ''} ${r.verificationCode || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -864,13 +983,23 @@ export default function FieldReportView({
                         )}
                       </td>
                       <td className="px-3.5 py-3">
+                        {(rep.gpsKelurahan || rep.gpsKecamatan || rep.gpsAddress) && (
+                          <div className="text-[11px] font-semibold text-teal-900 leading-snug mb-0.5">
+                            {[
+                              rep.gpsKelurahan ? `Kel. ${rep.gpsKelurahan}` : '',
+                              rep.gpsKecamatan ? `Kec. ${rep.gpsKecamatan}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(', ') || rep.gpsAddress}
+                          </div>
+                        )}
                         {rep.latitude != null && rep.longitude != null ? (
                           <div className="space-y-0.5">
-                            <div className="font-mono tabular-nums text-[11px] text-slate-800">
+                            <div className="font-mono tabular-nums text-[10.5px] text-slate-700">
                               {rep.latitude.toFixed(5)}, {rep.longitude.toFixed(5)}
                             </div>
                             {rep.gpsAccuracy != null && (
-                              <div className="text-[10.5px] font-mono tabular-nums text-slate-400">
+                              <div className="text-[10px] font-mono tabular-nums text-slate-400">
                                 Akurasi ±{Math.round(rep.gpsAccuracy)}m
                               </div>
                             )}
@@ -880,6 +1009,25 @@ export default function FieldReportView({
                             GPS tidak tercatat
                           </span>
                         )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {rep.verificationCode && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">
+                              <QrCode className="w-2.5 h-2.5" />
+                              {rep.verificationCode}
+                            </span>
+                          )}
+                          {rep.photoDriveUrl && (
+                            <a
+                              href={rep.photoDriveUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-700 hover:underline"
+                            >
+                              <ExternalLink className="w-2.5 h-2.5" />
+                              Drive
+                            </a>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
                         {rep.status === 'approved' ? (
@@ -1056,13 +1204,46 @@ export default function FieldReportView({
             </div>
 
             <form onSubmit={handleSubmitForm} className="p-5 space-y-4 text-xs">
-              {submittedNotice && (
+              {lastSubmittedWa && (
                 <div
                   role="status"
-                  className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 flex items-start gap-2.5"
+                  className="p-4 rounded-xl bg-teal-50 border border-teal-200 text-teal-950 space-y-3"
                 >
-                  <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                  <div className="leading-relaxed">{submittedNotice}</div>
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                    <div className="leading-relaxed font-medium">
+                      {lastSubmittedWa.summary}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={lastSubmittedWa.waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>
+                        Kirim WA ke Admin ({formatWhatsAppDisplay(ADMIN_LAPOR_WA_NUMBER)})
+                      </span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyWaText(lastSubmittedWa.waText)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-teal-200 text-teal-900 text-xs font-semibold transition-colors"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copiedWa ? 'Tersalin!' : 'Salin Ringkasan WA'}</span>
+                    </button>
+                  </div>
+                  <details className="text-[11px] text-slate-600">
+                    <summary className="cursor-pointer font-medium text-teal-800 hover:underline">
+                      Lihat isi pesan WhatsApp &amp; link cek SIJAGA
+                    </summary>
+                    <pre className="mt-2 p-2.5 rounded-lg bg-white border border-teal-200/70 whitespace-pre-wrap font-mono text-[10.5px] text-slate-700 max-h-48 overflow-y-auto">
+                      {lastSubmittedWa.waText}
+                    </pre>
+                  </details>
                 </div>
               )}
 
@@ -1320,12 +1501,12 @@ export default function FieldReportView({
                 />
               </div>
 
-              {/* GPS Coordinate Reader */}
+              {/* GPS Coordinate & Auto Kelurahan/Kecamatan Reader */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-semibold text-slate-800">
                     <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
-                    <span>Titik Koordinat GPS Otomatis</span>
+                    <span>Titik Koordinat GPS &amp; Wilayah Otomatis</span>
                   </div>
                   <button
                     type="button"
@@ -1345,22 +1526,56 @@ export default function FieldReportView({
                 </div>
 
                 {latitude != null && longitude != null ? (
-                  <div className="font-mono tabular-nums text-[11.5px] text-teal-900 flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>
-                      Lat: <strong>{latitude.toFixed(6)}</strong>
-                    </span>
-                    <span>
-                      Lng: <strong>{longitude.toFixed(6)}</strong>
-                    </span>
-                    {gpsAccuracy != null && (
-                      <span className="text-slate-500">
-                        Akurasi ±{Math.round(gpsAccuracy)} m
+                  <div className="space-y-1.5">
+                    <div className="font-mono tabular-nums text-[11.5px] text-teal-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span>
+                        Lat: <strong>{latitude.toFixed(6)}</strong>
                       </span>
-                    )}
+                      <span>
+                        Lng: <strong>{longitude.toFixed(6)}</strong>
+                      </span>
+                      {gpsAccuracy != null && (
+                        <span className="text-slate-500">
+                          Akurasi ±{Math.round(gpsAccuracy)} m
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200/90 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {gpsAddressLoading ? (
+                        <span className="text-slate-500">
+                          Membaca alamat Kelurahan &amp; Kecamatan dari GPS...
+                        </span>
+                      ) : gpsKelurahan || gpsKecamatan || gpsAddress ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-teal-800">
+                            <ShieldCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                            <span>Wilayah Terdeteksi:</span>
+                          </span>
+                          {gpsKelurahan && (
+                            <span className="text-slate-800">
+                              Kel. <strong>{gpsKelurahan}</strong>
+                            </span>
+                          )}
+                          {gpsKecamatan && (
+                            <span className="text-slate-800">
+                              Kec. <strong>{gpsKecamatan}</strong>
+                            </span>
+                          )}
+                          {!gpsKelurahan && !gpsKecamatan && gpsAddress && (
+                            <span className="text-slate-700">{gpsAddress}</span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-500">
+                          Wilayah administratif belum terbaca — koordinat GPS tetap terkunci pada foto.
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ) : gpsStatus === 'loading' ? (
                   <div className="text-[11px] text-slate-500">
-                    Sedang membaca titik koordinat lokasi perangkat Anda...
+                    Sedang membaca titik koordinat lokasi &amp; kelurahan/kecamatan perangkat Anda...
                   </div>
                 ) : (
                   <div className="text-[11px] text-amber-800">
@@ -1370,11 +1585,11 @@ export default function FieldReportView({
                 )}
               </div>
 
-              {/* Foto Langsung dari Acara + Auto Kompresi */}
+              {/* Foto Langsung dari Acara (Kamera Saja + Stempel GPS, Kelurahan/Kecamatan & QR Validasi) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="block font-semibold text-slate-700">
-                    Foto Langsung dari Acara (Otomatis Diperkecil + Stempel GPS){' '}
+                    Foto Kamera Langsung (Stempel GPS, Wilayah &amp; QR Validasi){' '}
                     <span className="text-rose-600">*</span>
                   </label>
                   {photoCompressedKb && (
@@ -1385,7 +1600,7 @@ export default function FieldReportView({
                   )}
                 </div>
 
-                {/* Hidden inputs for Native Android Camera & File Picker */}
+                {/* Hidden input ONLY for Native Android Camera (capture="environment") — gallery upload disabled */}
                 <input
                   ref={nativeCameraInputRef}
                   type="file"
@@ -1394,15 +1609,8 @@ export default function FieldReportView({
                   onChange={handleFilePhotoSelected}
                   className="hidden"
                 />
-                <input
-                  ref={galleryInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFilePhotoSelected}
-                  className="hidden"
-                />
 
-                {/* Camera Action Buttons */}
+                {/* Camera Action Buttons (No gallery picker) */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1423,17 +1631,14 @@ export default function FieldReportView({
                     <Camera className="w-4 h-4 text-teal-700" />
                     <span>Kamera HP</span>
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => galleryInputRef.current?.click()}
-                    disabled={processingPhoto}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Pilih Foto</span>
-                  </button>
                 </div>
+
+                <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <span>
+                    Hanya kamera langsung (tanpa pilih galeri) — foto otomatis diperkecil dan diberi stempel GPS, Kelurahan/Kecamatan &amp; QR Validasi SIJAGA.
+                  </span>
+                </p>
 
                 {cameraError && (
                   <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
@@ -1451,11 +1656,23 @@ export default function FieldReportView({
                       autoPlay
                       className="w-full max-h-[340px] object-cover"
                     />
-                    <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                      <div className="px-2.5 py-1 rounded-lg bg-slate-950/75 text-white font-mono text-[10.5px] tabular-nums">
-                        {latitude != null && longitude != null
-                          ? `GPS ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
-                          : 'Membaca koordinat GPS...'}
+                    <div className="absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2">
+                      <div className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 text-white font-mono text-[10.5px] tabular-nums space-y-0.5">
+                        <div>
+                          {latitude != null && longitude != null
+                            ? `GPS ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+                            : 'Membaca koordinat GPS...'}
+                        </div>
+                        {(gpsKelurahan || gpsKecamatan) && (
+                          <div className="text-amber-300 font-sans text-[10px]">
+                            {[
+                              gpsKelurahan ? `Kel. ${gpsKelurahan}` : '',
+                              gpsKecamatan ? `Kec. ${gpsKecamatan}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1476,11 +1693,14 @@ export default function FieldReportView({
                       </button>
                       <button
                         type="button"
-                        onClick={handleCaptureFromLiveVideo}
-                        className="min-h-[42px] px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-lg active:scale-[0.97] transition-transform"
+                        onClick={() => void handleCaptureFromLiveVideo()}
+                        disabled={processingPhoto}
+                        className="min-h-[42px] px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-lg active:scale-[0.97] transition-transform disabled:opacity-50"
                       >
                         <Camera className="w-4 h-4" />
-                        <span>Ambil Foto Sekarang</span>
+                        <span>
+                          {processingPhoto ? 'Memproses QR...' : 'Ambil Foto Sekarang'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -1492,19 +1712,28 @@ export default function FieldReportView({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={photoDataUrl}
-                      alt="Pratinjau foto laporan terkompresi"
+                      alt="Pratinjau foto laporan terkompresi dengan stempel QR validasi"
                       className="w-full max-h-[320px] object-contain mx-auto"
                     />
                     <div className="px-3.5 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-mono tabular-nums text-teal-300">
-                        Foto terkompresi siap kirim ({photoCompressedKb || 0} KB)
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono tabular-nums text-teal-300">
+                          Foto valid siap kirim ({photoCompressedKb || 0} KB)
+                        </span>
+                        {verificationCode && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-teal-600/30 border border-teal-400/50 text-teal-200">
+                            <ShieldCheck className="w-3 h-3" />
+                            QR {verificationCode}
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
                           setPhotoDataUrl('');
                           setPhotoOriginalKb(undefined);
                           setPhotoCompressedKb(undefined);
+                          setVerificationCode('');
                         }}
                         className="text-rose-300 hover:text-rose-200 font-medium inline-flex items-center gap-1"
                       >
@@ -1516,14 +1745,21 @@ export default function FieldReportView({
                 )}
               </div>
 
-              <div className="pt-2 flex items-center justify-end">
+              <div className="pt-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="text-[11px] text-slate-500">
+                  Otomatis mengirim ringkasan &amp; link cek ke WA Admin (
+                  <span className="font-mono font-semibold text-slate-700">
+                    {ADMIN_LAPOR_WA_NUMBER}
+                  </span>
+                  ).
+                </div>
                 <button
                   type="submit"
                   disabled={processingPhoto}
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl shadow-[0_4px_14px_rgba(15,118,110,0.28)] disabled:opacity-50 transition-all active:scale-[0.98]"
+                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl shadow-[0_4px_14px_rgba(15,118,110,0.28)] disabled:opacity-50 transition-all active:scale-[0.98] whitespace-nowrap"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Kirim Laporan ke Admin</span>
+                  <span>Kirim Laporan ke Admin &amp; WA</span>
                 </button>
               </div>
             </form>
@@ -1592,6 +1828,16 @@ export default function FieldReportView({
                       <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
                       <span className="truncate">{rep.activityLocation}</span>
                     </div>
+                    {(rep.gpsKelurahan || rep.gpsKecamatan) && (
+                      <div className="text-[10.5px] text-teal-800 font-medium truncate">
+                        {[
+                          rep.gpsKelurahan ? `Kel. ${rep.gpsKelurahan}` : '',
+                          rep.gpsKecamatan ? `Kec. ${rep.gpsKecamatan}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </div>
+                    )}
                   </div>
                   {canValidate && rep.photoDataUrl && (
                     <button
@@ -1730,23 +1976,76 @@ export default function FieldReportView({
                       )}
                     </div>
                   </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">
+                      Wilayah GPS (Kelurahan / Kecamatan)
+                    </div>
+                    <div className="font-semibold text-teal-900 mt-0.5">
+                      {viewingReport.gpsKelurahan ||
+                      viewingReport.gpsKecamatan ||
+                      viewingReport.gpsAddress ? (
+                        [
+                          viewingReport.gpsKelurahan
+                            ? `Kel. ${viewingReport.gpsKelurahan}`
+                            : '',
+                          viewingReport.gpsKecamatan
+                            ? `Kec. ${viewingReport.gpsKecamatan}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ') || viewingReport.gpsAddress
+                      ) : (
+                        <span className="text-slate-400 font-normal">
+                          Tidak tercatat
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">
+                      Validasi QR Foto
+                    </div>
+                    <div className="mt-0.5">
+                      {viewingReport.verificationCode ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">
+                          <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                          <span>VALID · {viewingReport.verificationCode}</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">
+                          Laporan sebelum versi QR
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
               {/* Modal Footer Actions */}
               <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
-                {viewingReport.photoDataUrl ? (
-                  <a
-                    href={viewingReport.photoDataUrl}
-                    download={`Lapor_${viewingReport.reportType}_${viewingReport.activityDate}_${viewingReport.employeeName.replace(/\s+/g, '_')}.jpg`}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh Foto</span>
-                  </a>
-                ) : (
-                  <div />
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {viewingReport.photoDataUrl && (
+                    <a
+                      href={viewingReport.photoDataUrl}
+                      download={`Lapor_${viewingReport.reportType}_${viewingReport.activityDate}_${viewingReport.employeeName.replace(/\s+/g, '_')}.jpg`}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Unduh Foto</span>
+                    </a>
+                  )}
+                  {viewingReport.photoDriveUrl && (
+                    <a
+                      href={viewingReport.photoDriveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-xl transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka di Google Drive</span>
+                    </a>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2">
                   {canValidate && viewingReport.status === 'pending' && (

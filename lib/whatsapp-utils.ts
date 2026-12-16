@@ -186,3 +186,114 @@ export function buildLeaveRequestWhatsAppUrl(
   }
   return `https://wa.me/?text=${encoded}`;
 }
+
+export const ADMIN_LAPOR_WA_NUMBER = '08568282297';
+
+export function getSijagaLaporPortalUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  return `${window.location.origin}${cleanPath}/?portal=admin&tab=field-report`;
+}
+
+function getFieldReportTypeName(type: string): string {
+  switch (type) {
+    case 'DLAW':
+      return 'DLAW — Dinas Luar Awal';
+    case 'DLAK':
+      return 'DLAK — Dinas Luar Akhir';
+    case 'DLP':
+      return 'DLP — Dinas Luar Penuh';
+    case 'SAKIT':
+      return 'SAKIT — Izin Sakit';
+    case 'UPACARA':
+      return 'UPACARA — Upacara / Apel Resmi';
+    default:
+      return type;
+  }
+}
+
+export function buildFieldReportWhatsAppText(
+  report: {
+    employeeName: string;
+    employeeNip?: string;
+    tempatTugas?: string;
+    reportType: string;
+    activityDate: string;
+    activityName: string;
+    activityLocation: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    gpsKelurahan?: string;
+    gpsKecamatan?: string;
+    gpsAddress?: string;
+    verificationCode?: string;
+    photoDriveUrl?: string;
+  },
+  appUrl?: string
+): string {
+  const areaParts: string[] = [];
+  if (report.gpsKelurahan) areaParts.push(`Kel. ${report.gpsKelurahan}`);
+  if (report.gpsKecamatan) areaParts.push(`Kec. ${report.gpsKecamatan}`);
+  const wilayah =
+    areaParts.length > 0 ? areaParts.join(', ') : report.gpsAddress || '-';
+
+  const hasGps = report.latitude != null && report.longitude != null;
+  const gpsStr = hasGps
+    ? `${report.latitude!.toFixed(6)}, ${report.longitude!.toFixed(6)}`
+    : 'Tidak tersedia';
+
+  const lines = [
+    '*LAPORAN PEGAWAI — SIJAGA*',
+    'PKM Kepulauan Seribu Selatan',
+    '',
+    'Yth. Admin SIJAGA,',
+    'Berikut ringkasan laporan kegiatan pegawai yang telah dikirimkan melalui menu Lapor:',
+    '',
+    `• *Nama Pegawai* : ${report.employeeName}`,
+    `• *NIP / ID* : ${report.employeeNip || '-'}`,
+    `• *Tempat Tugas* : ${report.tempatTugas || '-'}`,
+    `• *Jenis Laporan* : ${getFieldReportTypeName(report.reportType)}`,
+    `• *Tanggal* : ${formatIsoDateId(report.activityDate)}`,
+    `• *Nama Kegiatan* : ${report.activityName}`,
+    `• *Tempat Kegiatan* : ${report.activityLocation}`,
+    `• *Wilayah GPS* : ${wilayah}`,
+    `• *Titik Koordinat* : ${gpsStr}`,
+  ];
+
+  if (hasGps) {
+    lines.push(
+      `• *Peta Lokasi* : https://maps.google.com/?q=${report.latitude!.toFixed(6)},${report.longitude!.toFixed(6)}`
+    );
+  }
+
+  if (report.verificationCode) {
+    lines.push(`• *Kode Validasi QR Foto* : ${report.verificationCode}`);
+  }
+
+  if (report.photoDriveUrl) {
+    lines.push(`• *Foto Google Drive* : ${report.photoDriveUrl}`);
+  }
+
+  const resolvedLink = (appUrl || '').trim();
+  if (resolvedLink) {
+    lines.push(
+      '',
+      '*Link Cek & Validasi Laporan SIJAGA* :',
+      resolvedLink
+    );
+  }
+
+  lines.push(
+    '',
+    'Mohon berkenan untuk mengecek foto bukti dan memvalidasi laporan melalui link aplikasi SIJAGA di atas. Terima kasih.'
+  );
+
+  return lines.join('\n');
+}
+
+export function buildFieldReportWhatsAppUrl(
+  messageText: string,
+  waNumber: string = ADMIN_LAPOR_WA_NUMBER
+): string {
+  return buildLeaveRequestWhatsAppUrl(waNumber, messageText);
+}

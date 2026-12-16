@@ -220,6 +220,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const savedSchedulesSnapshotRef = React.useRef<ScheduleStore | null>(null);
   const rawSchedulesRef = React.useRef<ScheduleStore>(schedules);
   const openedFromPortalRef = React.useRef<boolean>(false);
+  const portalTargetTabRef = React.useRef<ActiveTab | null>(null);
 
   React.useEffect(() => {
     rawSchedulesRef.current = schedules;
@@ -429,14 +430,19 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           }
         }
 
-        // Check discreet URL portal trigger (?portal=admin or #admin)
+        // Check discreet URL portal trigger (?portal=admin or #admin, with optional &tab=field-report)
         const url = new URL(window.location.href);
         const wantsPortal =
           url.searchParams.get('portal') === 'admin' ||
           url.hash === '#admin';
+        const requestedTab = url.searchParams.get('tab');
         if (wantsPortal) {
           openedFromPortalRef.current = true;
+          if (requestedTab === 'field-report') {
+            portalTargetTabRef.current = 'field-report';
+          }
           url.searchParams.delete('portal');
+          url.searchParams.delete('tab');
           if (url.hash === '#admin') url.hash = '';
           window.history.replaceState({}, '', url.pathname + url.search);
           setAdminLoginOpen(true);
@@ -1007,6 +1013,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
       if (normalized.role === 'coordinator') {
         openedFromPortalRef.current = false;
+        portalTargetTabRef.current = null;
         setActiveTab('sheet');
         const defaultGroup = getCoordinatorDefaultJadwalGroup(normalized);
         if (defaultGroup) {
@@ -1017,8 +1024,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           return;
         }
       } else if (openedFromPortalRef.current) {
+        const targetTab = portalTargetTabRef.current;
         openedFromPortalRef.current = false;
-        if (canAccountValidateAnyLeave(normalized)) {
+        portalTargetTabRef.current = null;
+        if (targetTab === 'field-report') {
+          setActiveTab('field-report');
+        } else if (canAccountValidateAnyLeave(normalized)) {
           setActiveTab('leave-request');
         }
       }
@@ -1999,7 +2010,33 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             if (typeof res.version === 'string' && res.version) {
               lastDbVersionRef.current = res.version;
             }
-            void callLocalServerDb('submitFieldReport', newReport);
+            const driveUrl =
+              typeof res.photoDriveUrl === 'string' ? res.photoDriveUrl : '';
+            const driveFileId =
+              typeof res.photoDriveFileId === 'string'
+                ? res.photoDriveFileId
+                : '';
+            const enrichedReport: FieldReport =
+              driveUrl || driveFileId
+                ? {
+                    ...newReport,
+                    photoDriveUrl: driveUrl || newReport.photoDriveUrl,
+                    photoDriveFileId: driveFileId || newReport.photoDriveFileId,
+                  }
+                : newReport;
+            if (driveUrl || driveFileId) {
+              setFieldReports((prev) => {
+                const next = prev.map((r) =>
+                  r.id === newReport.id ? enrichedReport : r
+                );
+                latestStateRef.current = {
+                  ...latestStateRef.current,
+                  fieldReports: next,
+                };
+                return next;
+              });
+            }
+            void callLocalServerDb('submitFieldReport', enrichedReport);
           })
           .catch(() => {
             // Still mirror to built-in server DB so report is never lost

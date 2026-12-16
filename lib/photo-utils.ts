@@ -1,11 +1,10 @@
 /**
- * Client-side photo downscaling, JPEG compression, and GPS/timestamp watermarking
- * for SIJAGA Lapor (DLAW, DLAK, DLP, SAKIT).
- *
- * Ensures captured photos from high-resolution Android cameras (3-10 MB) are
- * automatically shrunk to lightweight ~20-35 KB JPEGs that upload instantly on
- * mobile networks and fit safely inside both server JSON DB and Google Sheets cells.
+ * Client-side photo downscaling, JPEG compression, GPS + Kelurahan/Kecamatan
+ * watermarking, and scannable QR verification badge stamping for SIJAGA Lapor
+ * (DLAW, DLAK, DLP, SAKIT, UPACARA).
  */
+
+import QRCode from 'qrcode';
 
 export interface PhotoStampMeta {
   reportType: string;
@@ -15,6 +14,10 @@ export interface PhotoStampMeta {
   latitude?: number | null;
   longitude?: number | null;
   gpsAccuracy?: number | null;
+  gpsKelurahan?: string;
+  gpsKecamatan?: string;
+  gpsAddress?: string;
+  verificationCode?: string;
   capturedAtLabel: string;
 }
 
@@ -24,10 +27,44 @@ export interface CompressedPhotoResult {
   compressedKb: number;
   width: number;
   height: number;
+  verificationCode: string;
 }
 
 const MAX_DIMENSION_PX = 640;
 const MAX_DATA_URL_CHARS = 44000; // Fits safely under Google Sheets' 50,000-char cell limit
+
+/**
+ * Generates a short deterministic authenticity code from report & GPS telemetry.
+ */
+export function generateVerificationCode(meta: {
+  employeeName: string;
+  reportType: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  capturedAtLabel: string;
+}): string {
+  const seed = [
+    meta.employeeName.trim().toUpperCase(),
+    meta.reportType.trim().toUpperCase(),
+    meta.latitude != null ? meta.latitude.toFixed(5) : 'NOGPS',
+    meta.longitude != null ? meta.longitude.toFixed(5) : 'NOGPS',
+    meta.capturedAtLabel,
+    String(Date.now()).slice(-6),
+  ].join('|');
+
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
+  const part2 = (h2 >>> 0).toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
+  return `SJG-${part1}${part2}`;
+}
 
 function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -45,20 +82,48 @@ function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-function drawStampOverlay(
+async function createQrBadgeCanvas(
+  payload: string,
+  sizePx: number
+): Promise<HTMLCanvasElement | null> {
+  try {
+    const qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, payload, {
+      width: sizePx,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0C1B24',
+        light: '#FFFFFF',
+      },
+    });
+    return qrCanvas;
+  } catch {
+    return null;
+  }
+}
+
+async function drawStampOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  meta: PhotoStampMeta
+  meta: PhotoStampMeta,
+  verificationCode: string
 ) {
-  const padX = Math.max(10, Math.round(width * 0.025));
-  const fontSizeMain = Math.max(11, Math.min(14, Math.round(width * 0.023)));
-  const fontSizeSub = Math.max(10, Math.min(12, Math.round(width * 0.019)));
+  const padX = Math.max(10, Math.round(width * 0.022));
+  const fontSizeMain = Math.max(11, Math.min(13, Math.round(width * 0.021)));
+  const fontSizeSub = Math.max(9.5, Math.min(11.5, Math.round(width * 0.0175)));
   const lineGap = Math.round(fontSizeSub * 1.38);
 
+  // Small QR verification stamp on the bottom-right edge
+  const qrSize = Math.max(54, Math.min(68, Math.round(width * 0.115)));
+  const qrFramePad = 4;
+  const qrLabelH = 12;
+  const qrBoxW = qrSize + qrFramePad * 2;
+  const qrBoxH = qrSize + qrFramePad * 2 + qrLabelH;
+
   const lines: string[] = [];
-  const headerLine = `${meta.reportType} · ${meta.capturedAtLabel}`;
-  lines.push(headerLine);
+  lines.push(`${meta.reportType} · ${meta.capturedAtLabel} · VALID ${verificationCode}`);
 
   if (meta.latitude != null && meta.longitude != null) {
     const accStr =
@@ -70,38 +135,94 @@ function drawStampOverlay(
     lines.push('GPS: Koordinat tidak tersedia');
   }
 
+  const areaParts: string[] = [];
+  if (meta.gpsKelurahan) areaParts.push(`Kel. ${meta.gpsKelurahan}`);
+  if (meta.gpsKecamatan) areaParts.push(`Kec. ${meta.gpsKecamatan}`);
+  const wilayahLine =
+    areaParts.length > 0
+      ? areaParts.join(', ')
+      : (meta.gpsAddress || '').trim();
+  if (wilayahLine) {
+    lines.push(`Wilayah: ${wilayahLine.slice(0, 56)}`);
+  }
+
   const placeText = [meta.activityName.trim(), meta.activityLocation.trim()]
     .filter(Boolean)
     .join(' — ');
   if (placeText) {
-    lines.push(placeText.slice(0, 68));
+    lines.push(placeText.slice(0, 58));
   }
 
   if (meta.employeeName.trim()) {
-    lines.push(`Pelapor: ${meta.employeeName.trim().slice(0, 56)}`);
+    lines.push(`Pelapor: ${meta.employeeName.trim().slice(0, 48)}`);
   }
 
-  const boxHeight = padX + lines.length * lineGap + 10;
+  const textBlockH = padX + lines.length * lineGap + 8;
+  const boxHeight = Math.max(textBlockH, qrBoxH + 14);
   const boxTop = height - boxHeight;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(12, 27, 36, 0.78)';
+  ctx.fillStyle = 'rgba(12, 27, 36, 0.82)';
   ctx.fillRect(0, boxTop, width, boxHeight);
 
-  // Subtle top accent hairline
-  ctx.fillStyle = 'rgba(45, 212, 191, 0.85)';
+  // Teal authenticity accent hairline
+  ctx.fillStyle = 'rgba(45, 212, 191, 0.9)';
   ctx.fillRect(0, boxTop, width, 2);
 
-  let y = boxTop + padX + fontSizeMain * 0.65;
+  // Reserve space on the right for the small QR stamp
+  const maxTextWidth = Math.max(120, width - padX * 2 - qrBoxW - 10);
+
+  let y = boxTop + padX + fontSizeMain * 0.72;
   lines.forEach((line, idx) => {
     ctx.font =
       idx === 0
         ? `600 ${fontSizeMain}px ui-sans-serif, system-ui, sans-serif`
         : `500 ${fontSizeSub}px ui-monospace, SFMono-Regular, monospace`;
-    ctx.fillStyle = idx === 0 ? '#5EEAD4' : '#F8FAFC';
-    ctx.fillText(line, padX, y, width - padX * 2);
+    ctx.fillStyle =
+      idx === 0 ? '#5EEAD4' : idx === 2 && wilayahLine ? '#FDE68A' : '#F8FAFC';
+    ctx.fillText(line, padX, y, maxTextWidth);
     y += lineGap;
   });
+
+  // Render scannable QR verification stamp at bottom-right edge
+  const qrPayload = [
+    `SIJAGA-VALID`,
+    `CODE:${verificationCode}`,
+    `TYPE:${meta.reportType}`,
+    `NAMA:${meta.employeeName.slice(0, 28)}`,
+    `GPS:${
+      meta.latitude != null && meta.longitude != null
+        ? `${meta.latitude.toFixed(5)},${meta.longitude.toFixed(5)}`
+        : '-'
+    }`,
+    `WIL:${(wilayahLine || '-').slice(0, 32)}`,
+    `WIB:${meta.capturedAtLabel}`,
+  ].join('|');
+
+  const qrCanvas = await createQrBadgeCanvas(qrPayload, qrSize);
+  const qrX = width - qrBoxW - padX;
+  const qrY = boxTop + Math.round((boxHeight - qrBoxH) / 2);
+
+  // Crisp white card background for QR code scan reliability
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(qrX, qrY, qrBoxW, qrBoxH);
+
+  // Subtle teal border around QR stamp
+  ctx.strokeStyle = '#0D9488';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(qrX + 0.5, qrY + 0.5, qrBoxW - 1, qrBoxH - 1);
+
+  if (qrCanvas) {
+    ctx.drawImage(qrCanvas, qrX + qrFramePad, qrY + qrFramePad, qrSize, qrSize);
+  }
+
+  // Tiny "SIJAGA VALID" verification strip under QR
+  ctx.fillStyle = '#0C1B24';
+  ctx.font = `700 8px ui-monospace, SFMono-Regular, monospace`;
+  ctx.textAlign = 'center';
+  ctx.fillText('VALID SIJAGA', qrX + qrBoxW / 2, qrY + qrBoxH - 3.5, qrBoxW - 4);
+  ctx.textAlign = 'left';
+
   ctx.restore();
 }
 
@@ -146,8 +267,11 @@ export async function compressPhotoFromBlob(
     throw new Error('Perangkat tidak mendukung pemrosesan gambar Canvas.');
   }
 
+  const verificationCode =
+    meta.verificationCode || generateVerificationCode(meta);
+
   ctx.drawImage(img, 0, 0, width, height);
-  drawStampOverlay(ctx, width, height, meta);
+  await drawStampOverlay(ctx, width, height, meta, verificationCode);
 
   const dataUrl = encodeCanvasToBudget(canvas);
   const compressedBytes = Math.round((dataUrl.length * 3) / 4);
@@ -158,13 +282,14 @@ export async function compressPhotoFromBlob(
     compressedKb: Math.max(1, Math.round(compressedBytes / 1024)),
     width,
     height,
+    verificationCode,
   };
 }
 
-export function compressPhotoFromVideo(
+export async function compressPhotoFromVideo(
   video: HTMLVideoElement,
   meta: PhotoStampMeta
-): CompressedPhotoResult {
+): Promise<CompressedPhotoResult> {
   const srcW = video.videoWidth || 640;
   const srcH = video.videoHeight || 480;
   const scale = Math.min(1, MAX_DIMENSION_PX / Math.max(srcW, srcH));
@@ -179,8 +304,11 @@ export function compressPhotoFromVideo(
     throw new Error('Perangkat tidak mendukung pemrosesan gambar Canvas.');
   }
 
+  const verificationCode =
+    meta.verificationCode || generateVerificationCode(meta);
+
   ctx.drawImage(video, 0, 0, width, height);
-  drawStampOverlay(ctx, width, height, meta);
+  await drawStampOverlay(ctx, width, height, meta, verificationCode);
 
   const rawEstimateKb = Math.max(1, Math.round((srcW * srcH * 0.35) / 1024));
   const dataUrl = encodeCanvasToBudget(canvas);
@@ -192,6 +320,7 @@ export function compressPhotoFromVideo(
     compressedKb: Math.max(1, Math.round(compressedBytes / 1024)),
     width,
     height,
+    verificationCode,
   };
 }
 

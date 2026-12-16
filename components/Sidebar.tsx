@@ -17,15 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { ActiveTab, AdminAccount, Employee } from '@/lib/types';
-import {
-  DEFAULT_JADWAL_GROUPS,
-  getShortFacilityName,
-  sortJadwalGroups,
-} from '@/lib/schedule-defaults';
+import { getShortFacilityName } from '@/lib/schedule-defaults';
 import {
   canAccountEditSchedule,
   isCoordinatorRole,
-  normalizeJadwalGroup,
 } from '@/lib/validation-units';
 
 interface SidebarProps {
@@ -145,19 +140,9 @@ export default function Sidebar({
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [employees]);
 
-  const groupCounts = React.useMemo(() => {
-    const map = new Map<string, number>();
-    for (const g of DEFAULT_JADWAL_GROUPS) {
-      map.set(g, 0);
-    }
-    for (const emp of employees) {
-      const grp = normalizeJadwalGroup(emp.jadwalJamKerja, emp);
-      if (!grp) continue;
-      map.set(grp, (map.get(grp) || 0) + 1);
-    }
-    const orderedKeys = sortJadwalGroups(map.keys());
-    return orderedKeys.map((g) => [g, map.get(g) || 0] as [string, number]);
-  }, [employees]);
+  // Keep props accepted cleanly for backwards compatibility
+  void selectedJadwalGroup;
+  void onQuickFilterJadwalGroup;
 
   const content = (
     <div className="flex h-full flex-col bg-[#0C1B24] text-slate-200 border-r border-slate-800/80">
@@ -306,57 +291,6 @@ export default function Sidebar({
               </button>
             );
           })}
-        </div>
-
-        {/* Interactive Group Summary (Status Jam Kerja / Kelompok Jadwal) */}
-        <div className="mt-5 pt-4 border-t border-white/10">
-          <div className="text-[11px] font-semibold text-slate-400 mb-2 px-1.5 tracking-[0.02em]">
-            Kelompok Jadwal
-          </div>
-          <div className="space-y-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                onQuickFilterJadwalGroup('');
-                onCloseMobile();
-              }}
-              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
-                selectedJadwalGroup === ''
-                  ? 'bg-white/10 text-white font-semibold'
-                  : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
-              }`}
-            >
-              <span className="truncate">Semua Kelompok</span>
-              <span className="font-mono tabular-nums text-slate-400 shrink-0">
-                {employees.length}
-              </span>
-            </button>
-
-            {groupCounts.map(([group, count]) => {
-              const active = selectedJadwalGroup === group;
-              return (
-                <button
-                  key={group}
-                  type="button"
-                  onClick={() => {
-                    onQuickFilterJadwalGroup(active ? '' : group);
-                    onCloseMobile();
-                  }}
-                  title={`Filter Status Jam Kerja: ${group}`}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
-                    active
-                      ? 'bg-teal-500/20 text-teal-200 font-semibold'
-                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
-                  }`}
-                >
-                  <span className="truncate">{group}</span>
-                  <span className="font-mono tabular-nums text-slate-400 shrink-0">
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 

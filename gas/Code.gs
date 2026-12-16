@@ -39,6 +39,7 @@ var SHEET_NAMES = {
 var HEADER_BG = '#0F766E';
 var HEADER_FG = '#FFFFFF';
 var DB_VERSION_KEY = 'SIJAGA_DB_VERSION';
+var DRIVE_LAPOR_FOLDER_ID = '13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp';
 
 /**
  * Menambahkan menu kustom di Google Sheets agar admin bisa menjalankan
@@ -173,8 +174,14 @@ function setupDatabase() {
         'validatedRole',
         'validatedAt',
         'validatorNote',
+        'gpsKelurahan',
+        'gpsKecamatan',
+        'gpsAddress',
+        'verificationCode',
+        'photoDriveUrl',
+        'photoDriveFileId',
       ],
-      widths: [140, 100, 190, 155, 180, 140, 110, 105, 85, 110, 220, 210, 105, 105, 90, 160, 260, 90, 95, 105, 100, 160, 160, 140, 160, 200],
+      widths: [140, 100, 190, 155, 180, 140, 110, 105, 85, 110, 220, 210, 105, 105, 90, 160, 260, 90, 95, 105, 100, 160, 160, 140, 160, 200, 150, 150, 240, 135, 280, 210],
     },
     {
       name: SHEET_NAMES.KODE_SHIFT,
@@ -584,8 +591,14 @@ function pullAllDatabase_() {
       latitude: isNaN(latVal) ? null : latVal,
       longitude: isNaN(lngVal) ? null : lngVal,
       gpsAccuracy: isNaN(accVal) ? null : accVal,
+      gpsKelurahan: r.gpsKelurahan ? String(r.gpsKelurahan).trim() : undefined,
+      gpsKecamatan: r.gpsKecamatan ? String(r.gpsKecamatan).trim() : undefined,
+      gpsAddress: r.gpsAddress ? String(r.gpsAddress).trim() : undefined,
+      verificationCode: r.verificationCode ? String(r.verificationCode).trim() : undefined,
       capturedAt: String(r.capturedAt || ''),
       photoDataUrl: String(r.photoDataUrl || ''),
+      photoDriveUrl: r.photoDriveUrl ? String(r.photoDriveUrl).trim() : undefined,
+      photoDriveFileId: r.photoDriveFileId ? String(r.photoDriveFileId).trim() : undefined,
       photoOriginalKb: r.photoOriginalKb ? Number(r.photoOriginalKb) : undefined,
       photoCompressedKb: r.photoCompressedKb ? Number(r.photoCompressedKb) : undefined,
       previousShiftCode: r.previousShiftCode ? String(r.previousShiftCode) : undefined,
@@ -877,14 +890,16 @@ function pushAllDatabase_(payload) {
     overwriteSheetRows_(adminSheet, adminRows);
   }
 
-  // 8. Tulis DB_LAPORAN_PEGAWAI (laporan DLAW/DLAK/DLP/SAKIT + foto & koordinat GPS)
+  // 8. Tulis DB_LAPORAN_PEGAWAI (laporan DLAW/DLAK/DLP/SAKIT/UPACARA + foto Drive & koordinat GPS)
   var reportSheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
   if (!reportSheet) {
     setupDatabase();
     reportSheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
   }
   if (reportSheet) {
+    ensureLaporanExtraHeaders_(reportSheet);
     var reportRows = fieldReports.map(function (fr) {
+      var driveAsset = saveFieldReportPhotoToDrive_(fr);
       return [
         fr.id || '',
         fr.employeeId || '',
@@ -912,6 +927,12 @@ function pushAllDatabase_(payload) {
         fr.validatedRole || '',
         fr.validatedAt || '',
         fr.validatorNote || '',
+        fr.gpsKelurahan || '',
+        fr.gpsKecamatan || '',
+        fr.gpsAddress || '',
+        fr.verificationCode || '',
+        driveAsset.url || fr.photoDriveUrl || '',
+        driveAsset.fileId || fr.photoDriveFileId || '',
       ];
     });
     overwriteSheetRows_(reportSheet, reportRows);
@@ -1113,6 +1134,82 @@ function appendLeaveRequest_(req) {
   };
 }
 
+function ensureLaporanExtraHeaders_(sheet) {
+  if (!sheet) return;
+  if (sheet.getLastColumn() < 32) {
+    var extraHeaders = [
+      'gpsKelurahan',
+      'gpsKecamatan',
+      'gpsAddress',
+      'verificationCode',
+      'photoDriveUrl',
+      'photoDriveFileId',
+    ];
+    sheet
+      .getRange(1, 27, 1, extraHeaders.length)
+      .setValues([extraHeaders])
+      .setBackground(HEADER_BG)
+      .setFontColor(HEADER_FG)
+      .setFontWeight('bold');
+  }
+}
+
+/**
+ * Menyimpan foto bukti laporan pegawai ke folder Google Drive aset SIJAGA
+ * (Folder ID: 13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp).
+ */
+function saveFieldReportPhotoToDrive_(fr) {
+  if (!fr) return { fileId: '', url: '' };
+  if (fr.photoDriveUrl && fr.photoDriveFileId) {
+    return {
+      fileId: String(fr.photoDriveFileId),
+      url: String(fr.photoDriveUrl),
+    };
+  }
+  var dataUrl = String(fr.photoDataUrl || '');
+  var match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    return {
+      fileId: String(fr.photoDriveFileId || ''),
+      url: String(fr.photoDriveUrl || ''),
+    };
+  }
+  try {
+    var mimeType = match[1] || 'image/jpeg';
+    var bytes = Utilities.base64Decode(match[2]);
+    var safeName = String(fr.employeeName || 'pegawai')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32);
+    var ext = mimeType.indexOf('png') >= 0 ? 'png' : 'jpg';
+    var fileName = [
+      'LAPOR',
+      String(fr.reportType || 'DLP').toUpperCase(),
+      String(fr.activityDate || 'tanggal'),
+      safeName,
+      String(fr.verificationCode || fr.id || Date.now()),
+    ].join('_') + '.' + ext;
+
+    var folder = DriveApp.getFolderById(DRIVE_LAPOR_FOLDER_ID);
+    var blob = Utilities.newBlob(bytes, mimeType, fileName);
+    var file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (_shareErr) {
+      // Tetap lanjut jika kebijakan domain membatasi sharing publik
+    }
+    return {
+      fileId: file.getId(),
+      url: file.getUrl(),
+    };
+  } catch (_err) {
+    return {
+      fileId: String(fr.photoDriveFileId || ''),
+      url: String(fr.photoDriveUrl || ''),
+    };
+  }
+}
+
 function appendFieldReport_(fr) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
@@ -1120,6 +1217,7 @@ function appendFieldReport_(fr) {
     setupDatabase();
     sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
   }
+  ensureLaporanExtraHeaders_(sheet);
 
   var reportId = String(fr.id || ('fr-' + Date.now()));
   var existingRows = readTableObjects_(sheet);
@@ -1130,10 +1228,14 @@ function appendFieldReport_(fr) {
         duplicate: true,
         spreadsheetName: ss.getName(),
         version: getDbVersion_(),
+        photoDriveUrl: existingRows[i].photoDriveUrl || '',
+        photoDriveFileId: existingRows[i].photoDriveFileId || '',
         serverTime: new Date().toISOString(),
       };
     }
   }
+
+  var driveAsset = saveFieldReportPhotoToDrive_(fr);
 
   sheet.appendRow([
     reportId,
@@ -1162,6 +1264,12 @@ function appendFieldReport_(fr) {
     fr.validatedRole || '',
     fr.validatedAt || '',
     fr.validatorNote || '',
+    fr.gpsKelurahan || '',
+    fr.gpsKecamatan || '',
+    fr.gpsAddress || '',
+    fr.verificationCode || '',
+    driveAsset.url || fr.photoDriveUrl || '',
+    driveAsset.fileId || fr.photoDriveFileId || '',
   ]);
 
   var newVersion = bumpDbVersion_();
@@ -1169,6 +1277,8 @@ function appendFieldReport_(fr) {
     ok: true,
     spreadsheetName: ss.getName(),
     version: newVersion,
+    photoDriveUrl: driveAsset.url || '',
+    photoDriveFileId: driveAsset.fileId || '',
     serverTime: new Date().toISOString(),
   };
 }

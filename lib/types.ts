@@ -148,8 +148,14 @@ export interface FieldReport {
   latitude?: number | null;
   longitude?: number | null;
   gpsAccuracy?: number | null;
+  gpsKelurahan?: string;
+  gpsKecamatan?: string;
+  gpsAddress?: string;
+  verificationCode?: string;
   capturedAt: string; // ISO timestamp
   photoDataUrl: string; // Compressed JPEG Data URL
+  photoDriveUrl?: string; // Google Drive asset view URL
+  photoDriveFileId?: string; // Google Drive file ID
   photoOriginalKb?: number;
   photoCompressedKb?: number;
   previousShiftCode?: string;
