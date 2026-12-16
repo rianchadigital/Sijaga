@@ -13,7 +13,8 @@ export type GasClientAction =
   | 'pullIfChanged'
   | 'pushAll'
   | 'saveMonthSchedule'
-  | 'submitLeaveRequest';
+  | 'submitLeaveRequest'
+  | 'submitFieldReport';
 
 export interface GasClientRequest {
   webAppUrl: string;
@@ -234,7 +235,8 @@ export type LocalServerDbAction =
   | 'pullIfChanged'
   | 'pushAll'
   | 'saveMonthSchedule'
-  | 'submitLeaveRequest';
+  | 'submitLeaveRequest'
+  | 'submitFieldReport';
 
 /**
  * Calls the built-in Next.js server database (/api/local-db -> data/sijaga-db.json).

@@ -7,6 +7,7 @@ import {
   ActiveTab,
   AdminAccount,
   Employee,
+  FieldReport,
   FilterState,
   HolidayItem,
   LeaveQuotaMap,
@@ -22,6 +23,7 @@ import {
   DEFAULT_HOLIDAYS,
   DEFAULT_JADWAL_GROUPS,
   DEFAULT_SHIFT_CODES,
+  FIELD_REPORT_SHIFT_CODES,
   generateEmployeeMonthSchedule,
   generateMonthScheduleForEmployees,
   getCurrentPeriod,
@@ -33,6 +35,7 @@ import {
   sortJadwalGroups,
 } from '@/lib/schedule-defaults';
 import {
+  exportFieldReportsToCsv,
   exportLeaveRecapToCsv,
   exportMonthToCsv,
   exportRecapToCsv,
@@ -77,6 +80,7 @@ import FilterBar from './FilterBar';
 import ScheduleGrid from './ScheduleGrid';
 import LeaveCalendarView from './LeaveCalendarView';
 import LeaveRequestView from './LeaveRequestView';
+import FieldReportView from './FieldReportView';
 import LeaveRecapView from './LeaveRecapView';
 import ReportsView from './ReportsView';
 import RecapView from './RecapView';
@@ -154,6 +158,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     DEFAULT_LEAVE_SETTINGS
   );
   const [leaveRequests, setLeaveRequests] = React.useState<LeaveRequest[]>([]);
+  const [fieldReports, setFieldReports] = React.useState<FieldReport[]>([]);
   const [picWaContacts, setPicWaContacts] = React.useState<PicWaContactsMap>(
     () => getDefaultPicWaContacts()
   );
@@ -254,6 +259,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           }))
         : [];
       const hasRequests = normalizedRequests.length > 0;
+      const pulledFieldReports: FieldReport[] = Array.isArray(
+        pulled.fieldReports
+      )
+        ? pulled.fieldReports
+        : [];
+      const hasFieldReports = pulledFieldReports.length > 0;
 
       if (hasEmp) {
         setEmployees(
@@ -282,17 +293,24 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       ) {
         setLeaveRequests(normalizedRequests);
       }
+      if (
+        Array.isArray(pulled.fieldReports) &&
+        (hasFieldReports || hasEmp || hasSchedules)
+      ) {
+        setFieldReports(pulledFieldReports);
+      }
       if (Array.isArray(pulled.shiftCodes) && pulled.shiftCodes.length > 0) {
-        // Ensure the 4 PJLP shift codes exist even when pulling from an older GAS sheet
+        // Ensure PJLP & Field Report (DLAW/DLAK/DLP/SAKIT) shift codes exist even on older DBs
         const existingCodes = new Set(
           pulled.shiftCodes.map((s) => s.code.trim().toLowerCase())
         );
-        const missingPjlp = PJLP_DEFAULT_SHIFT_CODES.filter(
-          (p) => !existingCodes.has(p.code.trim().toLowerCase())
-        );
+        const missingRequired = [
+          ...PJLP_DEFAULT_SHIFT_CODES,
+          ...FIELD_REPORT_SHIFT_CODES,
+        ].filter((p) => !existingCodes.has(p.code.trim().toLowerCase()));
         setShiftCodes(
-          missingPjlp.length > 0
-            ? [...pulled.shiftCodes, ...missingPjlp]
+          missingRequired.length > 0
+            ? [...pulled.shiftCodes, ...missingRequired]
             : pulled.shiftCodes
         );
       }
@@ -467,17 +485,33 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const monthKey = getMonthKey(filters.year, filters.month);
 
   // Authoritative overlay: ensure every validated/approved leave request (CT / IZIN)
-  // is ALWAYS reflected on the schedule & calendar across all browsers, even if DB_JADWAL lags.
+  // AND every approved field report (DLAW / DLAK / DLP / SAKIT) is ALWAYS reflected
+  // on the schedule & calendar across all browsers, even if DB_JADWAL lags.
   const effectiveSchedules = React.useMemo<ScheduleStore>(() => {
-    const approved = leaveRequests.filter(
+    const approvedLeaves = leaveRequests.filter(
       (r) => normalizeLeaveRequestStatus(r.status) === 'approved'
     );
-    if (approved.length === 0) return schedules;
+    const approvedReports = fieldReports.filter((r) => r.status === 'approved');
+    if (approvedLeaves.length === 0 && approvedReports.length === 0) {
+      return schedules;
+    }
 
     const nextStore: ScheduleStore = { ...schedules };
     const clonedMonths = new Set<string>();
 
-    for (const req of approved) {
+    const ensureClonedMonth = (y: number, m: number): string => {
+      const mKey = getMonthKey(y, m);
+      if (!clonedMonths.has(mKey)) {
+        const baseMonth =
+          nextStore[mKey] ||
+          generateMonthScheduleForEmployees(employees, y, m, holidays);
+        nextStore[mKey] = { ...baseMonth };
+        clonedMonths.add(mKey);
+      }
+      return mKey;
+    };
+
+    for (const req of approvedLeaves) {
       const dates =
         Array.isArray(req.dates) && req.dates.length > 0
           ? req.dates
@@ -485,26 +519,31 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
               .dates;
 
       for (const d of dates) {
-        const mKey = getMonthKey(d.year, d.month);
-        if (!clonedMonths.has(mKey)) {
-          const baseMonth =
-            nextStore[mKey] ||
-            generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
-          nextStore[mKey] = { ...baseMonth };
-          clonedMonths.add(mKey);
-        }
+        const mKey = ensureClonedMonth(d.year, d.month);
         const monthMap = nextStore[mKey];
         const empRow = { ...(monthMap[req.employeeId] || {}) };
         empRow[d.day] = req.leaveCode;
         monthMap[req.employeeId] = empRow;
       }
     }
+
+    for (const rep of approvedReports) {
+      const parts = (rep.activityDate || '').split('-').map(Number);
+      if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) continue;
+      const [y, m, d] = parts;
+      const mKey = ensureClonedMonth(y, m);
+      const monthMap = nextStore[mKey];
+      const empRow = { ...(monthMap[rep.employeeId] || {}) };
+      empRow[d] = rep.reportType;
+      monthMap[rep.employeeId] = empRow;
+    }
+
     return nextStore;
-  }, [schedules, leaveRequests, employees, holidays]);
+  }, [schedules, leaveRequests, fieldReports, employees, holidays]);
 
   // Automatically apply default schedule rules (Sabtu/Minggu/Libur Nasional = OFF,
   // Rajal: Sen=Rajal S, Sel-Kam=Rajal N, Jum=Rajal J; Manajemen: Sen-Kam=Normal, Jum=Normal J)
-  // for any month that has not yet been manually modified, with approved leaves overlaid.
+  // for any month that has not yet been manually modified, with approved leaves & field reports overlaid.
   const currentMonthSchedule = React.useMemo(() => {
     if (effectiveSchedules[monthKey]) {
       return effectiveSchedules[monthKey];
@@ -524,6 +563,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     monthKey,
     currentMonthSchedule,
     leaveRequests,
+    fieldReports,
     shiftCodes,
     holidays,
     leaveQuotas,
@@ -540,6 +580,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       monthKey,
       currentMonthSchedule,
       leaveRequests,
+      fieldReports,
       shiftCodes,
       holidays,
       leaveQuotas,
@@ -554,6 +595,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     monthKey,
     currentMonthSchedule,
     leaveRequests,
+    fieldReports,
     shiftCodes,
     holidays,
     leaveQuotas,
@@ -590,6 +632,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
             [snap.monthKey]: snap.currentMonthSchedule,
           },
           leaveRequests: snap.leaveRequests,
+          fieldReports: snap.fieldReports,
           shiftCodes: snap.shiftCodes,
           holidays: snap.holidays,
           leaveQuotas: snap.leaveQuotas,
@@ -836,6 +879,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     adminAccounts,
   ]);
 
+  const pendingFieldReportCount = React.useMemo(() => {
+    if (!canValidateLeave) return 0;
+    return fieldReports.filter((r) => r.status === 'pending').length;
+  }, [canValidateLeave, fieldReports]);
+
   // Distinct filter options derived from live employee roster + canonical schedule groups (incl. PJLP)
   const { facilities, jadwalGroups, statuses, jabatans } = React.useMemo(() => {
     const facSet = new Set<string>();
@@ -889,6 +937,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         filters.shiftCodeFilter &&
         activeTab !== 'employees' &&
         activeTab !== 'leave-request' &&
+        activeTab !== 'field-report' &&
         activeTab !== 'reports'
       ) {
         const row = currentMonthSchedule[emp.id] || {};
@@ -1919,6 +1968,296 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     ]
   );
 
+  // Employee Field Report Submission (DLAW / DLAK / DLP / SAKIT with compressed GPS photo)
+  const handleSubmitFieldReport = React.useCallback(
+    (payload: Omit<FieldReport, 'id' | 'status' | 'createdAt'>) => {
+      const newReport: FieldReport = {
+        ...payload,
+        id: `fr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      setFieldReports((prev) => {
+        const next = [newReport, ...prev];
+        latestStateRef.current = {
+          ...latestStateRef.current,
+          fieldReports: next,
+        };
+        return next;
+      });
+
+      const webAppUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+      if (webAppUrl) {
+        isPushingRef.current = true;
+        callGasEndpoint({
+          webAppUrl,
+          token: (spreadsheetDb.gasApiToken || '').trim(),
+          action: 'submitFieldReport',
+          payload: newReport,
+        })
+          .then((res) => {
+            if (typeof res.version === 'string' && res.version) {
+              lastDbVersionRef.current = res.version;
+            }
+            void callLocalServerDb('submitFieldReport', newReport);
+          })
+          .catch(() => {
+            // Still mirror to built-in server DB so report is never lost
+            void callLocalServerDb('submitFieldReport', newReport);
+            showToast(
+              'Laporan tersimpan di server lokal, namun sinkronisasi ke Google Sheets gagal. Pastikan skrip GAS terbaru sudah di-deploy.'
+            );
+          })
+          .finally(() => {
+            isPushingRef.current = false;
+          });
+      } else {
+        isPushingRef.current = true;
+        callLocalServerDb('submitFieldReport', newReport)
+          .then((res) => {
+            if (res && typeof res.version === 'string' && res.version) {
+              lastDbVersionRef.current = res.version;
+            }
+          })
+          .finally(() => {
+            isPushingRef.current = false;
+          });
+      }
+
+      showToast(
+        `Laporan ${payload.reportType} untuk ${payload.employeeName} (${payload.activityDate}) berhasil dikirim menunggu persetujuan Admin.`
+      );
+    },
+    [spreadsheetDb.gasWebAppUrl, spreadsheetDb.gasApiToken, showToast]
+  );
+
+  // Admin / PIC Approves Field Report -> Auto-updates employee schedule cell to DLAW / DLAK / DLP / SAKIT
+  const handleApproveFieldReport = React.useCallback(
+    (reportId: string, note?: string) => {
+      if (!activeAdmin || !canValidateLeave) return;
+      const target = fieldReports.find((r) => r.id === reportId);
+      if (!target) return;
+
+      const parts = (target.activityDate || '').split('-').map(Number);
+      if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+        showToast('Tanggal kegiatan pada laporan tidak valid.');
+        return;
+      }
+      const [y, m, d] = parts;
+      const targetMonthKey = getMonthKey(y, m);
+
+      const nextRawStore: ScheduleStore = { ...rawSchedulesRef.current };
+      const nextEffStore: ScheduleStore = { ...effectiveSchedules };
+
+      const baseRawMonth =
+        nextRawStore[targetMonthKey] ||
+        generateMonthScheduleForEmployees(employees, y, m, holidays);
+      const baseEffMonth =
+        nextEffStore[targetMonthKey] ||
+        generateMonthScheduleForEmployees(employees, y, m, holidays);
+
+      const previousShiftCode =
+        target.previousShiftCode ??
+        (baseEffMonth[target.employeeId]?.[d] ||
+          baseRawMonth[target.employeeId]?.[d] ||
+          '');
+
+      nextRawStore[targetMonthKey] = {
+        ...baseRawMonth,
+        [target.employeeId]: {
+          ...(baseRawMonth[target.employeeId] || {}),
+          [d]: target.reportType,
+        },
+      };
+      nextEffStore[targetMonthKey] = {
+        ...baseEffMonth,
+        [target.employeeId]: {
+          ...(baseEffMonth[target.employeeId] || {}),
+          [d]: target.reportType,
+        },
+      };
+
+      const nextReports: FieldReport[] = fieldReports.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status: 'approved',
+              previousShiftCode,
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: new Date().toISOString(),
+              validatorNote: note?.trim() || undefined,
+            }
+          : r
+      );
+
+      setSchedules(nextRawStore);
+      setFieldReports(nextReports);
+      setPersistedMonthKeys((prev) =>
+        Array.from(new Set([...prev, targetMonthKey])).sort()
+      );
+
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: nextEffStore,
+        currentMonthSchedule: nextEffStore[monthKey] || currentMonthSchedule,
+        fieldReports: nextReports,
+      };
+
+      void flushGasPush().then((res) => {
+        if (!res.ok) {
+          showToast(
+            `Laporan disetujui lokal, tetapi gagal sinkron ke GAS: ${res.error || 'Periksa koneksi.'}`
+          );
+        }
+      });
+
+      showToast(
+        `Laporan ${target.reportType} (${target.employeeName}) disetujui. Jadwal & Kalender tanggal ${d} ${INDONESIAN_MONTHS[m - 1]} ${y} otomatis menjadi ${target.reportType}.`
+      );
+    },
+    [
+      activeAdmin,
+      canValidateLeave,
+      fieldReports,
+      effectiveSchedules,
+      employees,
+      holidays,
+      monthKey,
+      currentMonthSchedule,
+      flushGasPush,
+      showToast,
+    ]
+  );
+
+  // Admin / PIC Rejects Field Report
+  const handleRejectFieldReport = React.useCallback(
+    (reportId: string, note?: string) => {
+      if (!activeAdmin || !canValidateLeave) return;
+      const target = fieldReports.find((r) => r.id === reportId);
+      if (!target) return;
+
+      const nextReports: FieldReport[] = fieldReports.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status: 'rejected',
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: new Date().toISOString(),
+              validatorNote: note?.trim() || 'Ditolak oleh Admin/PIC',
+            }
+          : r
+      );
+      setFieldReports(nextReports);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        fieldReports: nextReports,
+      };
+      void flushGasPush();
+      showToast(
+        `Laporan ${target.reportType} (${target.employeeName}) ditolak.`
+      );
+    },
+    [activeAdmin, canValidateLeave, fieldReports, flushGasPush, showToast]
+  );
+
+  // Admin / PIC Revokes Approved Field Report -> Restores previous schedule code
+  const handleRevokeFieldReportApproval = React.useCallback(
+    (reportId: string) => {
+      if (!activeAdmin || !canValidateLeave) return;
+      const target = fieldReports.find((r) => r.id === reportId);
+      if (!target) return;
+
+      const parts = (target.activityDate || '').split('-').map(Number);
+      const nextRawStore: ScheduleStore = { ...rawSchedulesRef.current };
+      const nextEffStore: ScheduleStore = { ...effectiveSchedules };
+
+      if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
+        const [y, m, d] = parts;
+        const targetMonthKey = getMonthKey(y, m);
+        const emp = employees.find((e) => e.id === target.employeeId);
+        let restoredCode = target.previousShiftCode || '';
+        if (!restoredCode && emp) {
+          const holidayDates = new Set(holidays.map((h) => h.date));
+          const defaultRow = generateEmployeeMonthSchedule(
+            emp,
+            y,
+            m,
+            holidayDates
+          );
+          restoredCode = defaultRow[d] || '';
+        }
+
+        const baseRawMonth =
+          nextRawStore[targetMonthKey] ||
+          generateMonthScheduleForEmployees(employees, y, m, holidays);
+        const nextRawRow = { ...(baseRawMonth[target.employeeId] || {}) };
+        if (restoredCode) {
+          nextRawRow[d] = restoredCode;
+        } else {
+          delete nextRawRow[d];
+        }
+        nextRawStore[targetMonthKey] = {
+          ...baseRawMonth,
+          [target.employeeId]: nextRawRow,
+        };
+
+        const baseEffMonth =
+          nextEffStore[targetMonthKey] ||
+          generateMonthScheduleForEmployees(employees, y, m, holidays);
+        const nextEffRow = { ...(baseEffMonth[target.employeeId] || {}) };
+        if (restoredCode) {
+          nextEffRow[d] = restoredCode;
+        } else {
+          delete nextEffRow[d];
+        }
+        nextEffStore[targetMonthKey] = {
+          ...baseEffMonth,
+          [target.employeeId]: nextEffRow,
+        };
+      }
+
+      const nextReports: FieldReport[] = fieldReports.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status: 'pending',
+              validatedBy: undefined,
+              validatedRole: undefined,
+              validatedAt: undefined,
+              validatorNote: undefined,
+            }
+          : r
+      );
+
+      setSchedules(nextRawStore);
+      setFieldReports(nextReports);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: nextEffStore,
+        currentMonthSchedule: nextEffStore[monthKey] || currentMonthSchedule,
+        fieldReports: nextReports,
+      };
+      void flushGasPush();
+      showToast(
+        `Persetujuan laporan ${target.reportType} (${target.employeeName}) dibatalkan dan jadwal kerja dikembalikan.`
+      );
+    },
+    [
+      activeAdmin,
+      canValidateLeave,
+      fieldReports,
+      effectiveSchedules,
+      employees,
+      holidays,
+      monthKey,
+      currentMonthSchedule,
+      flushGasPush,
+      showToast,
+    ]
+  );
+
   const handleUpdateEmployeeQuota = React.useCallback(
     (empId: string, quota: number) => {
       if (!hasFullAdminMenus) return;
@@ -2022,6 +2361,24 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       return;
     }
 
+    if (activeTab === 'field-report') {
+      const monthPrefix = `${filters.year}-${String(filters.month).padStart(2, '0')}`;
+      const monthlyReports = fieldReports.filter((r) =>
+        (r.activityDate || '').startsWith(monthPrefix)
+      );
+      const csv = exportFieldReportsToCsv(
+        monthlyReports,
+        filters.year,
+        filters.month
+      );
+      triggerCsvDownload(
+        csv,
+        `REKAP_LAPORAN_PEGAWAI_${INDONESIAN_MONTHS[filters.month - 1].toUpperCase()}_${filters.year}.csv`
+      );
+      showToast('File CSV rekapitulasi laporan pegawai berhasil diunduh.');
+      return;
+    }
+
     const targetList =
       filteredEmployees.length > 0 ? filteredEmployees : employees;
     if (activeTab === 'recap') {
@@ -2057,6 +2414,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     activeTab,
     reportMode,
     handleExportLeaveCsv,
+    fieldReports,
     filteredEmployees,
     employees,
     effectiveSchedules,
@@ -2140,6 +2498,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       employees,
       schedules: mergedSchedules,
       leaveRequests,
+      fieldReports,
       shiftCodes,
       holidays,
       leaveQuotas,
@@ -2153,6 +2512,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     monthKey,
     currentMonthSchedule,
     leaveRequests,
+    fieldReports,
     shiftCodes,
     holidays,
     leaveQuotas,
@@ -2257,6 +2617,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       leaveQuotas,
       leaveSettings,
       leaveRequests,
+      fieldReports,
       picWaContacts,
       spreadsheetDb: safeSpreadsheetDb,
     };
@@ -2281,6 +2642,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     leaveQuotas,
     leaveSettings,
     leaveRequests,
+    fieldReports,
     picWaContacts,
     spreadsheetDb,
     showToast,
@@ -2329,6 +2691,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
               status: normalizeLeaveRequestStatus(lr.status),
             }))
           );
+        }
+        if (Array.isArray(parsed.fieldReports)) {
+          setFieldReports(parsed.fieldReports as FieldReport[]);
         }
         if (parsed.picWaContacts && typeof parsed.picWaContacts === 'object') {
           setPicWaContacts(
@@ -2407,6 +2772,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     setLeaveQuotas({});
     setLeaveSettings(DEFAULT_LEAVE_SETTINGS);
     setLeaveRequests([]);
+    setFieldReports([]);
     setPicWaContacts(getDefaultPicWaContacts());
     const { year: curYear, month: curMonth } = getCurrentPeriod();
     setSchedules({
@@ -2425,6 +2791,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const showFilterBar =
     activeTab !== 'settings' &&
     activeTab !== 'reports' &&
+    activeTab !== 'field-report' &&
     !(activeTab === 'leave-request' && !canValidateLeave);
 
   return (
@@ -2445,6 +2812,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         }}
         leaveCountThisMonth={leaveCountThisMonth}
         pendingLeaveCount={pendingLeaveCount}
+        pendingFieldReportCount={pendingFieldReportCount}
         isAdmin={isAdmin}
         canAccessAdminMenus={hasFullAdminMenus}
         canValidateLeave={canValidateLeave}
@@ -2477,7 +2845,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           {/* Executive Institutional Overview Strip */}
           {(activeTab === 'sheet' ||
             activeTab === 'leave-calendar' ||
-            activeTab === 'leave-request') && (
+            activeTab === 'leave-request' ||
+            activeTab === 'field-report') && (
             <section
               aria-label="Ringkasan operasional SIJAGA"
               className="rounded-2xl bg-gradient-to-br from-[#0C1B24] via-[#102937] to-[#0D4347] text-white px-5 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_-12px_rgba(12,27,36,0.45)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
@@ -2507,9 +2876,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     ? 'Jadwal Jam Kerja & Kehadiran Pegawai'
                     : activeTab === 'leave-calendar'
                       ? 'Kalender Cuti & Kesiagaan Personel'
-                      : canValidateLeave
-                        ? 'Permohonan & Validasi Cuti Pegawai'
-                        : 'Portal Pengajuan Cuti Pegawai'}
+                      : activeTab === 'field-report'
+                        ? canValidateLeave
+                          ? 'Lapor & Rekapitulasi Pegawai'
+                          : 'Lapor Pegawai'
+                        : canValidateLeave
+                          ? 'Permohonan & Validasi Cuti Pegawai'
+                          : 'Portal Pengajuan Cuti Pegawai'}
                 </h1>
               </div>
 
@@ -2531,9 +2904,15 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   </div>
                 </div>
                 <div className="sm:pl-6 sm:border-l sm:border-white/15">
-                  <div className="text-[11px] text-slate-300">Menunggu PIC</div>
+                  <div className="text-[11px] text-slate-300">
+                    {activeTab === 'field-report'
+                      ? 'Lapor Pending'
+                      : 'Menunggu PIC'}
+                  </div>
                   <div className="font-mono tabular-nums text-lg sm:text-xl font-bold text-amber-300 leading-tight mt-0.5">
-                    {pendingLeaveCount}
+                    {activeTab === 'field-report'
+                      ? pendingFieldReportCount
+                      : pendingLeaveCount}
                   </div>
                 </div>
               </div>
@@ -2615,6 +2994,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   selectedFacility={filters.tempatTugas}
                   leaveSettings={leaveSettings}
                   leaveRequests={leaveRequests}
+                  fieldReports={fieldReports}
                   onAssignLeave={handleAssignLeave}
                   onCancelLeave={handleCancelLeave}
                   onGoToSheet={() => setActiveTab('sheet')}
@@ -2655,6 +3035,32 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 />
               )}
 
+              {activeTab === 'field-report' && (
+                <FieldReportView
+                  canValidate={canValidateLeave}
+                  currentAdmin={activeAdmin}
+                  allEmployees={employees}
+                  year={filters.year}
+                  month={filters.month}
+                  fieldReports={fieldReports}
+                  onSubmitReport={handleSubmitFieldReport}
+                  onApproveReport={handleApproveFieldReport}
+                  onRejectReport={handleRejectFieldReport}
+                  onRevokeApproval={handleRevokeFieldReportApproval}
+                  onChangePeriod={(y, m) =>
+                    handlePatchFilters({ year: y, month: m })
+                  }
+                  onOpenScheduleAtDate={(y, m) => {
+                    handlePatchFilters({ year: y, month: m });
+                    setActiveTab('sheet');
+                  }}
+                  onOpenCalendarAtDate={(y, m) => {
+                    handlePatchFilters({ year: y, month: m });
+                    setActiveTab('leave-calendar');
+                  }}
+                />
+              )}
+
               {hasFullAdminMenus && activeTab === 'leave-recap' && (
                 <LeaveRecapView
                   employees={filteredEmployees}
@@ -2666,6 +3072,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   selectedFacility={filters.tempatTugas}
                   leaveQuotas={leaveQuotas}
                   leaveSettings={leaveSettings}
+                  leaveRequests={leaveRequests}
                   onUpdateEmployeeQuota={handleUpdateEmployeeQuota}
                   onUpdateLeaveSettings={handleUpdateLeaveSettings}
                   onSelectFacilityFilter={(fac) =>
@@ -2736,7 +3143,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onResetShiftCodes={() => {
                     setShiftCodes(DEFAULT_SHIFT_CODES);
                     scheduleGasPush(true);
-                    showToast('17 kode jam kerja bawaan (termasuk PJLP) dikembalikan.');
+                    showToast('22 kode jam kerja bawaan (termasuk PJLP & DLAW/DLAK/DLP/SAKIT/UPACARA) dikembalikan.');
                   }}
                   holidays={holidays}
                   onUpdateHolidays={handleUpdateHolidays}
@@ -2821,6 +3228,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         onSelectTab={handleSelectTab}
         leaveCountThisMonth={leaveCountThisMonth}
         pendingLeaveCount={pendingLeaveCount}
+        pendingFieldReportCount={pendingFieldReportCount}
         isAdmin={isAdmin}
         canAccessAdminMenus={hasFullAdminMenus}
         canValidateLeave={canValidateLeave}

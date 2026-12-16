@@ -29,6 +29,7 @@ var SHEET_NAMES = {
   PEGAWAI: 'DB_PEGAWAI',
   JADWAL: 'DB_JADWAL',
   CUTI: 'DB_PERMOHONAN_CUTI',
+  LAPORAN: 'DB_LAPORAN_PEGAWAI',
   KODE_SHIFT: 'DB_KODE_SHIFT',
   LIBUR: 'DB_LIBUR_NASIONAL',
   PENGATURAN: 'DB_PENGATURAN',
@@ -142,6 +143,38 @@ function setupDatabase() {
         'replacementJabatan',
       ],
       widths: [140, 100, 190, 155, 180, 110, 110, 75, 100, 100, 80, 220, 220, 130, 100, 160, 160, 150, 160, 200, 155, 110, 190, 155, 180],
+    },
+    {
+      name: SHEET_NAMES.LAPORAN,
+      headers: [
+        'id',
+        'employeeId',
+        'employeeName',
+        'employeeNip',
+        'tempatTugas',
+        'validasiUnitKerja',
+        'jadwalJamKerja',
+        'statusKepegawaian',
+        'reportType',
+        'activityDate',
+        'activityName',
+        'activityLocation',
+        'latitude',
+        'longitude',
+        'gpsAccuracy',
+        'capturedAt',
+        'photoDataUrl',
+        'photoOriginalKb',
+        'photoCompressedKb',
+        'previousShiftCode',
+        'status',
+        'createdAt',
+        'validatedBy',
+        'validatedRole',
+        'validatedAt',
+        'validatorNote',
+      ],
+      widths: [140, 100, 190, 155, 180, 140, 110, 105, 85, 110, 220, 210, 105, 105, 90, 160, 260, 90, 95, 105, 100, 160, 160, 140, 160, 200],
     },
     {
       name: SHEET_NAMES.KODE_SHIFT,
@@ -348,6 +381,9 @@ function doPost(e) {
     if (action === 'submitLeaveRequest') {
       return jsonResponse_(appendLeaveRequest_(body.payload || {}));
     }
+    if (action === 'submitFieldReport') {
+      return jsonResponse_(appendFieldReport_(body.payload || {}));
+    }
 
     return jsonResponse_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
   } catch (err) {
@@ -519,6 +555,49 @@ function pullAllDatabase_() {
     };
   }).filter(function (lr) { return lr.id && lr.employeeId; });
 
+  // Baca laporan kegiatan / dinas luar / sakit (DB_LAPORAN_PEGAWAI)
+  var fieldReports = readTableObjects_(ss.getSheetByName(SHEET_NAMES.LAPORAN)).map(function (r) {
+    var rType = String(r.reportType || 'DLP').trim().toUpperCase();
+    if (rType !== 'DLAW' && rType !== 'DLAK' && rType !== 'DLP' && rType !== 'SAKIT' && rType !== 'UPACARA') {
+      rType = 'DLP';
+    }
+    var rStatus = String(r.status || 'pending').trim().toLowerCase();
+    if (rStatus !== 'approved' && rStatus !== 'rejected') {
+      rStatus = 'pending';
+    }
+    var latVal = r.latitude !== '' && r.latitude !== undefined && r.latitude !== null ? Number(r.latitude) : null;
+    var lngVal = r.longitude !== '' && r.longitude !== undefined && r.longitude !== null ? Number(r.longitude) : null;
+    var accVal = r.gpsAccuracy !== '' && r.gpsAccuracy !== undefined && r.gpsAccuracy !== null ? Number(r.gpsAccuracy) : null;
+    return {
+      id: String(r.id || ''),
+      employeeId: String(r.employeeId || ''),
+      employeeName: String(r.employeeName || ''),
+      employeeNip: String(r.employeeNip || '').replace(/^'/, ''),
+      tempatTugas: String(r.tempatTugas || ''),
+      validasiUnitKerja: r.validasiUnitKerja ? String(r.validasiUnitKerja).trim() : '',
+      jadwalJamKerja: String(r.jadwalJamKerja || ''),
+      statusKepegawaian: String(r.statusKepegawaian || ''),
+      reportType: rType,
+      activityDate: formatIsoCell_(r.activityDate),
+      activityName: String(r.activityName || ''),
+      activityLocation: String(r.activityLocation || ''),
+      latitude: isNaN(latVal) ? null : latVal,
+      longitude: isNaN(lngVal) ? null : lngVal,
+      gpsAccuracy: isNaN(accVal) ? null : accVal,
+      capturedAt: String(r.capturedAt || ''),
+      photoDataUrl: String(r.photoDataUrl || ''),
+      photoOriginalKb: r.photoOriginalKb ? Number(r.photoOriginalKb) : undefined,
+      photoCompressedKb: r.photoCompressedKb ? Number(r.photoCompressedKb) : undefined,
+      previousShiftCode: r.previousShiftCode ? String(r.previousShiftCode) : undefined,
+      status: rStatus,
+      createdAt: String(r.createdAt || ''),
+      validatedBy: r.validatedBy ? String(r.validatedBy) : undefined,
+      validatedRole: r.validatedRole ? String(r.validatedRole) : undefined,
+      validatedAt: r.validatedAt ? String(r.validatedAt) : undefined,
+      validatorNote: r.validatorNote ? String(r.validatorNote) : undefined,
+    };
+  }).filter(function (fr) { return fr.id && fr.employeeId; });
+
   // Baca kode shift
   var shiftCodes = readTableObjects_(ss.getSheetByName(SHEET_NAMES.KODE_SHIFT)).map(function (r) {
     return {
@@ -596,6 +675,7 @@ function pullAllDatabase_() {
       employees: employees,
       schedules: schedules,
       leaveRequests: leaveRequests,
+      fieldReports: fieldReports,
       shiftCodes: shiftCodes,
       holidays: holidays,
       leaveQuotas: leaveQuotas,
@@ -619,6 +699,7 @@ function pushAllDatabase_(payload) {
   var employees = Array.isArray(payload.employees) ? payload.employees : [];
   var schedules = payload.schedules && typeof payload.schedules === 'object' ? payload.schedules : {};
   var leaveRequests = Array.isArray(payload.leaveRequests) ? payload.leaveRequests : [];
+  var fieldReports = Array.isArray(payload.fieldReports) ? payload.fieldReports : [];
   var shiftCodes = Array.isArray(payload.shiftCodes) ? payload.shiftCodes : [];
   var holidays = Array.isArray(payload.holidays) ? payload.holidays : [];
   var adminAccounts = Array.isArray(payload.adminAccounts) ? payload.adminAccounts : [];
@@ -796,6 +877,46 @@ function pushAllDatabase_(payload) {
     overwriteSheetRows_(adminSheet, adminRows);
   }
 
+  // 8. Tulis DB_LAPORAN_PEGAWAI (laporan DLAW/DLAK/DLP/SAKIT + foto & koordinat GPS)
+  var reportSheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  if (!reportSheet) {
+    setupDatabase();
+    reportSheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  }
+  if (reportSheet) {
+    var reportRows = fieldReports.map(function (fr) {
+      return [
+        fr.id || '',
+        fr.employeeId || '',
+        fr.employeeName || '',
+        "'" + String(fr.employeeNip || ''),
+        fr.tempatTugas || '',
+        fr.validasiUnitKerja || '',
+        fr.jadwalJamKerja || '',
+        fr.statusKepegawaian || '',
+        fr.reportType || 'DLP',
+        fr.activityDate || '',
+        fr.activityName || '',
+        fr.activityLocation || '',
+        fr.latitude !== null && fr.latitude !== undefined ? fr.latitude : '',
+        fr.longitude !== null && fr.longitude !== undefined ? fr.longitude : '',
+        fr.gpsAccuracy !== null && fr.gpsAccuracy !== undefined ? fr.gpsAccuracy : '',
+        fr.capturedAt || '',
+        String(fr.photoDataUrl || '').slice(0, 49000),
+        fr.photoOriginalKb || '',
+        fr.photoCompressedKb || '',
+        fr.previousShiftCode || '',
+        fr.status || 'pending',
+        fr.createdAt || '',
+        fr.validatedBy || '',
+        fr.validatedRole || '',
+        fr.validatedAt || '',
+        fr.validatorNote || '',
+      ];
+    });
+    overwriteSheetRows_(reportSheet, reportRows);
+  }
+
   var newVersion = bumpDbVersion_();
 
   return {
@@ -808,6 +929,7 @@ function pushAllDatabase_(payload) {
       scheduleRows: jadwalRows.length,
       months: monthKeys.length,
       leaveRequests: leaveRequests.length,
+      fieldReports: fieldReports.length,
       shiftCodes: shiftCodes.length,
       holidays: holidays.length,
       adminAccounts: adminAccounts.length,
@@ -983,6 +1105,66 @@ function appendLeaveRequest_(req) {
 
   var newVersion = bumpDbVersion_();
 
+  return {
+    ok: true,
+    spreadsheetName: ss.getName(),
+    version: newVersion,
+    serverTime: new Date().toISOString(),
+  };
+}
+
+function appendFieldReport_(fr) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  }
+
+  var reportId = String(fr.id || ('fr-' + Date.now()));
+  var existingRows = readTableObjects_(sheet);
+  for (var i = 0; i < existingRows.length; i++) {
+    if (String(existingRows[i].id || '') === reportId) {
+      return {
+        ok: true,
+        duplicate: true,
+        spreadsheetName: ss.getName(),
+        version: getDbVersion_(),
+        serverTime: new Date().toISOString(),
+      };
+    }
+  }
+
+  sheet.appendRow([
+    reportId,
+    fr.employeeId || '',
+    fr.employeeName || '',
+    "'" + String(fr.employeeNip || ''),
+    fr.tempatTugas || '',
+    fr.validasiUnitKerja || '',
+    fr.jadwalJamKerja || '',
+    fr.statusKepegawaian || '',
+    fr.reportType || 'DLP',
+    fr.activityDate || '',
+    fr.activityName || '',
+    fr.activityLocation || '',
+    fr.latitude !== null && fr.latitude !== undefined ? fr.latitude : '',
+    fr.longitude !== null && fr.longitude !== undefined ? fr.longitude : '',
+    fr.gpsAccuracy !== null && fr.gpsAccuracy !== undefined ? fr.gpsAccuracy : '',
+    fr.capturedAt || new Date().toISOString(),
+    String(fr.photoDataUrl || '').slice(0, 49000),
+    fr.photoOriginalKb || '',
+    fr.photoCompressedKb || '',
+    fr.previousShiftCode || '',
+    fr.status || 'pending',
+    fr.createdAt || new Date().toISOString(),
+    fr.validatedBy || '',
+    fr.validatedRole || '',
+    fr.validatedAt || '',
+    fr.validatorNote || '',
+  ]);
+
+  var newVersion = bumpDbVersion_();
   return {
     ok: true,
     spreadsheetName: ss.getName(),

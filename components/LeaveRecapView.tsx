@@ -1,10 +1,17 @@
 'use client';
 
 import React from 'react';
-import { AlertTriangle, CheckCircle2, Download, Printer } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarCheck2,
+  CheckCircle2,
+  Download,
+  Printer,
+} from 'lucide-react';
 import {
   Employee,
   LeaveQuotaMap,
+  LeaveRequest,
   LeaveSettings,
   MonthSchedule,
   ScheduleStore,
@@ -17,6 +24,7 @@ import {
   computeEmployeeLeaveSummaries,
   computeFacilityLeaveStrength,
 } from '@/lib/leave-utils';
+import { exportMonthlyLeaveTakersCsv, triggerCsvDownload } from '@/lib/csv';
 
 interface LeaveRecapViewProps {
   employees: Employee[];
@@ -28,6 +36,7 @@ interface LeaveRecapViewProps {
   selectedFacility: string;
   leaveQuotas: LeaveQuotaMap;
   leaveSettings: LeaveSettings;
+  leaveRequests?: LeaveRequest[];
   onUpdateEmployeeQuota: (empId: string, quota: number) => void;
   onUpdateLeaveSettings: (patch: Partial<LeaveSettings>) => void;
   onSelectFacilityFilter: (facility: string) => void;
@@ -47,6 +56,7 @@ export default function LeaveRecapView({
   selectedFacility,
   leaveQuotas,
   leaveSettings,
+  leaveRequests = [],
   onUpdateEmployeeQuota,
   onUpdateLeaveSettings,
   onSelectFacilityFilter,
@@ -128,12 +138,60 @@ export default function LeaveRecapView({
     return summaries;
   }, [summaries, subFilter]);
 
+  // Dedicated monthly leave takers list (employees who actually took CT or IZIN in this month)
+  const monthlyLeaveTakers = React.useMemo(
+    () =>
+      summaries.filter((s) => s.monthLeaveCount > 0 || s.monthIzinCount > 0),
+    [summaries]
+  );
+
+  // Replacement employee lookup from approved leave requests in the selected month
+  const monthlyReplacementMap = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+    for (const req of leaveRequests) {
+      if (req.status !== 'approved' || !req.replacementEmployeeName) continue;
+      const matchesMonth =
+        (Array.isArray(req.dates) &&
+          req.dates.some((d) => d.year === year && d.month === month)) ||
+        (req.startDate && req.startDate.startsWith(monthPrefix)) ||
+        (req.endDate && req.endDate.startsWith(monthPrefix));
+      if (!matchesMonth) continue;
+      const list = map.get(req.employeeId) || [];
+      if (!list.includes(req.replacementEmployeeName)) {
+        list.push(req.replacementEmployeeName);
+      }
+      map.set(req.employeeId, list);
+    }
+    return map;
+  }, [leaveRequests, year, month]);
+
+  const totalMonthIzinDays = React.useMemo(
+    () => monthlyLeaveTakers.reduce((acc, s) => acc + s.monthIzinCount, 0),
+    [monthlyLeaveTakers]
+  );
+
+  const handleExportMonthlyTakersCsv = () => {
+    const csv = exportMonthlyLeaveTakersCsv(
+      employees,
+      schedules,
+      monthSchedule,
+      year,
+      month,
+      leaveQuotas,
+      leaveSettings,
+      leaveRequests
+    );
+    const filename = `Rekap_Bulanan_Pegawai_Cuti_${monthName}_${year}.csv`;
+    triggerCsvDownload(csv, filename);
+  };
+
   return (
     <div className="space-y-5">
       {/* Top 4-Column Metric Strip */}
       <section
         aria-label="Ringkasan rekapitulasi cuti"
-        className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80"
       >
         <div className="p-4 lg:p-5">
           <div className="text-xs font-medium text-slate-500">
@@ -186,10 +244,181 @@ export default function LeaveRecapView({
         </div>
       </section>
 
+      {/* Section 0: Laporan Rekapitulasi Bulanan Pegawai yang Sudah Mengambil Cuti */}
+      <section
+        aria-label="Laporan rekapitulasi bulanan pegawai yang mengambil cuti"
+        className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden"
+      >
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <CalendarCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                Laporan Rekapitulasi Bulanan Pegawai Mengambil Cuti — {monthName} {year}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Daftar pegawai yang sudah mengambil cuti (<strong className="font-mono text-pink-700">CT</strong>) atau izin (<strong className="font-mono text-orange-700">IZIN</strong>) pada bulan {monthName} {year} ·{' '}
+              <span className="font-mono tabular-nums font-semibold text-slate-700">
+                {monthlyLeaveTakers.length} pegawai
+              </span>{' '}
+              ·{' '}
+              <span className="font-mono tabular-nums font-semibold text-pink-700">
+                {totals.monthDays} hr cuti
+              </span>
+              {totalMonthIzinDays > 0 && (
+                <>
+                  {' '}
+                  ·{' '}
+                  <span className="font-mono tabular-nums font-semibold text-orange-700">
+                    {totalMonthIzinDays} hr izin
+                  </span>
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportMonthlyTakersCsv}
+              disabled={monthlyLeaveTakers.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>Unduh CSV Cuti {shortMonth}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPdfLeaveRecap}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-xl hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Cetak PDF</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="sheet-scroll overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[860px]">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                <th className="px-3.5 py-2.5 text-center w-11">No</th>
+                <th className="px-4 py-2.5 min-w-[200px]">Nama Pegawai &amp; NIP</th>
+                <th className="px-3 py-2.5 min-w-[175px]">Tempat Tugas · Jabatan</th>
+                <th className="px-3 py-2.5 min-w-[180px]">
+                  Tanggal Cuti ({shortMonth} {year})
+                </th>
+                <th className="px-3 py-2.5 text-right whitespace-nowrap">Cuti (CT)</th>
+                <th className="px-3 py-2.5 text-right whitespace-nowrap">Izin</th>
+                <th className="px-3 py-2.5 min-w-[160px]">Pengganti Cuti</th>
+                <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                  Cuti {year} / Sisa
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {monthlyLeaveTakers.map((s, idx) => {
+                const reps = monthlyReplacementMap.get(s.emp.id) || [];
+                return (
+                  <tr key={s.emp.id} className="hover:bg-slate-50/80">
+                    <td className="px-3.5 py-3 text-center font-mono tabular-nums text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">
+                        {s.emp.nama}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                        {s.emp.nip} · {s.emp.statusKepegawaian}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="text-slate-800 font-medium">
+                        {getShortFacilityName(s.emp.tempatTugas)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[210px]">
+                        {s.emp.jabatan}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 font-mono text-[11px]">
+                      {s.monthLeaveDays.length > 0 ? (
+                        <span className="text-pink-700 font-semibold">
+                          {s.monthLeaveDays.map((d) => `${d} ${shortMonth}`).join(', ')}
+                        </span>
+                      ) : (
+                        <span className="text-orange-700 font-medium">
+                          Izin ({s.monthIzinCount} hari)
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono tabular-nums">
+                      {s.monthLeaveCount > 0 ? (
+                        <span className="font-bold text-pink-700">
+                          {s.monthLeaveCount} hr
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono tabular-nums">
+                      {s.monthIzinCount > 0 ? (
+                        <span className="font-semibold text-orange-700">
+                          {s.monthIzinCount} hr
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-slate-700">
+                      {reps.length > 0 ? (
+                        <span className="font-medium text-teal-800">
+                          {reps.join(', ')}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      <span className="font-semibold text-slate-900">
+                        {s.annualLeaveCount} hr
+                      </span>
+                      <span className="text-slate-400"> / </span>
+                      <span
+                        className={`font-semibold ${
+                          s.remainingQuota <= 3 ? 'text-amber-700' : 'text-teal-800'
+                        }`}
+                      >
+                        sisa {s.remainingQuota}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {monthlyLeaveTakers.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-5 py-10 text-center text-slate-500"
+                  >
+                    Belum ada pegawai yang mengambil cuti atau izin pada bulan{' '}
+                    <strong className="text-slate-700">
+                      {monthName} {year}
+                    </strong>
+                    .
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* Section 1: Kekuatan Cuti Berdasarkan Tempat Tugas */}
       <section
         aria-label="Kekuatan cuti berdasarkan tempat tugas"
-        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden"
       >
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>

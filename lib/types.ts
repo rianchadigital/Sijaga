@@ -74,6 +74,7 @@ export type ActiveTab =
   | 'sheet'
   | 'leave-calendar'
   | 'leave-request'
+  | 'field-report'
   | 'leave-recap'
   | 'reports'
   | 'recap'
@@ -122,6 +123,39 @@ export interface LeaveRequest {
   createdAt: string; // ISO timestamp
   validatedBy?: string;
   validatorRole?: string;
+  validatedRole?: string;
+  validatedAt?: string;
+  validatorNote?: string;
+}
+
+export type FieldReportType = 'DLAW' | 'DLAK' | 'DLP' | 'SAKIT' | 'UPACARA';
+
+export type FieldReportStatus = 'pending' | 'approved' | 'rejected';
+
+export interface FieldReport {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeNip: string;
+  tempatTugas: string;
+  validasiUnitKerja?: string;
+  jadwalJamKerja: string;
+  statusKepegawaian: string;
+  reportType: FieldReportType;
+  activityDate: string; // YYYY-MM-DD
+  activityName: string;
+  activityLocation: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  gpsAccuracy?: number | null;
+  capturedAt: string; // ISO timestamp
+  photoDataUrl: string; // Compressed JPEG Data URL
+  photoOriginalKb?: number;
+  photoCompressedKb?: number;
+  previousShiftCode?: string;
+  status: FieldReportStatus;
+  createdAt: string;
+  validatedBy?: string;
   validatedRole?: string;
   validatedAt?: string;
   validatorNote?: string;

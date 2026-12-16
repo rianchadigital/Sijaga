@@ -22,6 +22,7 @@ import {
 import {
   AdminAccount,
   Employee,
+  FieldReport,
   HolidayItem,
   LeaveQuotaMap,
   LeaveRequest,
@@ -38,6 +39,7 @@ export interface GasDatabasePayload {
   employees: Employee[];
   schedules: ScheduleStore;
   leaveRequests: LeaveRequest[];
+  fieldReports: FieldReport[];
   shiftCodes: ShiftCodeConfig[];
   holidays: HolidayItem[];
   leaveQuotas: LeaveQuotaMap;
@@ -50,6 +52,7 @@ export interface GasPullResponseData {
   employees?: Employee[];
   schedules?: ScheduleStore;
   leaveRequests?: LeaveRequest[];
+  fieldReports?: FieldReport[];
   shiftCodes?: ShiftCodeConfig[];
   holidays?: HolidayItem[];
   leaveQuotas?: LeaveQuotaMap;

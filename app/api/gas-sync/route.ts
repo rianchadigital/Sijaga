@@ -13,9 +13,10 @@ const ALLOWED_ACTIONS = new Set([
   'pushAll',
   'saveMonthSchedule',
   'submitLeaveRequest',
+  'submitFieldReport',
 ]);
 
-const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MB guard
+const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB guard
 const MAX_REDIRECTS = 3;
 
 function validateGasUrl(rawUrl: string): URL | null {
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
     const contentLength = Number(req.headers.get('content-length') || 0);
     if (contentLength > MAX_BODY_BYTES) {
       return NextResponse.json(
-        { ok: false, error: 'Ukuran data melebihi batas maksimal 4 MB.' },
+        { ok: false, error: 'Ukuran data melebihi batas maksimal 10 MB.' },
         { status: 413 }
       );
     }
@@ -159,7 +160,7 @@ export async function POST(req: NextRequest) {
 
     if (Buffer.byteLength(outboundJson, 'utf8') > MAX_BODY_BYTES) {
       return NextResponse.json(
-        { ok: false, error: 'Payload sinkronisasi melebihi batas 4 MB.' },
+        { ok: false, error: 'Payload sinkronisasi melebihi batas 10 MB.' },
         { status: 413 }
       );
     }

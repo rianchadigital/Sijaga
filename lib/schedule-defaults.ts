@@ -248,10 +248,70 @@ export const DEFAULT_SHIFT_CODES: ShiftCodeConfig[] = [
     tone: 'zinc',
     description: 'Jadwal kerja PJLP Security / Keamanan shift malam (17.00–07.00)',
   },
+  {
+    code: 'DLAW',
+    label: 'Dinas Luar Awal',
+    startTime: '07:30',
+    endTime: '16:00',
+    hours: 7.5,
+    category: 'Libur & Cuti',
+    isWorkDay: true,
+    tone: 'cyan',
+    description: 'Dinas Luar Awal — otomatis terisi saat laporan DLAW disetujui Admin/PIC',
+  },
+  {
+    code: 'DLAK',
+    label: 'Dinas Luar Akhir',
+    startTime: '07:30',
+    endTime: '16:00',
+    hours: 7.5,
+    category: 'Libur & Cuti',
+    isWorkDay: true,
+    tone: 'sky',
+    description: 'Dinas Luar Akhir — otomatis terisi saat laporan DLAK disetujui Admin/PIC',
+  },
+  {
+    code: 'DLP',
+    label: 'Dinas Luar Penuh',
+    startTime: '07:30',
+    endTime: '16:00',
+    hours: 7.5,
+    category: 'Libur & Cuti',
+    isWorkDay: true,
+    tone: 'indigo',
+    description: 'Dinas Luar Penuh — otomatis terisi saat laporan DLP disetujui Admin/PIC',
+  },
+  {
+    code: 'SAKIT',
+    label: 'Sakit',
+    startTime: '-',
+    endTime: '-',
+    hours: 0,
+    category: 'Libur & Cuti',
+    isWorkDay: false,
+    tone: 'amber',
+    description: 'Izin Sakit — otomatis terisi saat laporan SAKIT disetujui Admin/PIC',
+  },
+  {
+    code: 'UPACARA',
+    label: 'Upacara',
+    startTime: '07:00',
+    endTime: '16:00',
+    hours: 7.5,
+    category: 'Libur & Cuti',
+    isWorkDay: true,
+    tone: 'emerald',
+    description: 'Mengikuti Upacara / Apel Resmi — otomatis terisi saat laporan UPACARA disetujui Admin/PIC',
+  },
 ];
 
 export const PJLP_DEFAULT_SHIFT_CODES: ShiftCodeConfig[] =
   DEFAULT_SHIFT_CODES.filter((item) => item.category === 'PJLP');
+
+export const FIELD_REPORT_SHIFT_CODES: ShiftCodeConfig[] =
+  DEFAULT_SHIFT_CODES.filter((item) =>
+    ['DLAW', 'DLAK', 'DLP', 'SAKIT', 'UPACARA'].includes(item.code)
+  );
 
 // Hari libur nasional tidak di-hardcode sebagai default; seluruh tanggal libur
 // dikelola langsung melalui database (sheet DB_LIBUR_NASIONAL) agar saat dihapus

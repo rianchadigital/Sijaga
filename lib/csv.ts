@@ -1,6 +1,8 @@
 import {
   Employee,
+  FieldReport,
   LeaveQuotaMap,
+  LeaveRequest,
   LeaveSettings,
   MonthSchedule,
   ScheduleStore,
@@ -269,6 +271,144 @@ export function exportLeaveRecapToCsv(
     ...empRows,
   ].map((r) => r.map(escapeCsvCell).join(','));
 
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+export function exportMonthlyLeaveTakersCsv(
+  employees: Employee[],
+  schedules: ScheduleStore,
+  monthSchedule: MonthSchedule,
+  year: number,
+  month: number,
+  quotas: LeaveQuotaMap,
+  settings: LeaveSettings,
+  leaveRequests: LeaveRequest[] = []
+): string {
+  const summaries = computeEmployeeLeaveSummaries(
+    employees,
+    schedules,
+    monthSchedule,
+    year,
+    month,
+    quotas,
+    settings
+  ).filter((s) => s.monthLeaveCount > 0 || s.monthIzinCount > 0);
+
+  const monthName = INDONESIAN_MONTHS[month - 1].toUpperCase();
+  const shortMonth = INDONESIAN_MONTHS[month - 1].slice(0, 3);
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+
+  const replacementMap = new Map<string, Set<string>>();
+  for (const req of leaveRequests) {
+    if (req.status !== 'approved' || !req.replacementEmployeeName) continue;
+    const matchesMonth =
+      (Array.isArray(req.dates) &&
+        req.dates.some((d) => d.year === year && d.month === month)) ||
+      (req.startDate && req.startDate.startsWith(monthPrefix)) ||
+      (req.endDate && req.endDate.startsWith(monthPrefix));
+    if (!matchesMonth) continue;
+    const existing = replacementMap.get(req.employeeId) || new Set<string>();
+    existing.add(req.replacementEmployeeName);
+    replacementMap.set(req.employeeId, existing);
+  }
+
+  const title = [
+    `LAPORAN REKAPITULASI BULANAN PEGAWAI MENGAMBIL CUTI — ${monthName} ${year}`,
+  ];
+  const header = [
+    'NO',
+    'NAMA DENGAN GELAR',
+    'NIP/ ID PEGAWAI',
+    'TEMPAT TUGAS',
+    'JABATAN',
+    'STATUS KEPEGAWAIAN',
+    `TANGGAL CUTI (${shortMonth} ${year})`,
+    'JUMLAH HARI CUTI (CT)',
+    'JUMLAH HARI IZIN',
+    'PEGAWAI PENGGANTI SELAMA CUTI',
+    `TOTAL CUTI TAHUN ${year}`,
+    'HAK CUTI TAHUNAN',
+    'SISA CUTI',
+  ];
+
+  const rows = summaries.map((s, idx) => {
+    const reps = replacementMap.get(s.emp.id);
+    return [
+      idx + 1,
+      s.emp.nama,
+      s.emp.nip,
+      s.emp.tempatTugas,
+      s.emp.jabatan,
+      s.emp.statusKepegawaian,
+      s.monthLeaveDays.length > 0
+        ? s.monthLeaveDays.map((d) => `${d} ${shortMonth} ${year}`).join('; ')
+        : '-',
+      s.monthLeaveCount,
+      s.monthIzinCount,
+      reps && reps.size > 0 ? Array.from(reps).join('; ') : '-',
+      s.annualLeaveCount,
+      s.annualQuota,
+      s.remainingQuota,
+    ];
+  });
+
+  const lines = [title, header, ...rows].map((r) =>
+    r.map(escapeCsvCell).join(',')
+  );
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+export function exportFieldReportsToCsv(
+  reports: FieldReport[],
+  year: number,
+  month: number
+): string {
+  const monthName = INDONESIAN_MONTHS[month - 1].toUpperCase();
+  const title = [
+    `REKAPITULASI LAPORAN PEGAWAI (DLAW / DLAK / DLP / SAKIT / UPACARA) — ${monthName} ${year}`,
+  ];
+  const header = [
+    'NO',
+    'TANGGAL KEGIATAN',
+    'NAMA PEGAWAI',
+    'NIP/ ID PEGAWAI',
+    'TEMPAT TUGAS',
+    'UNIT VALIDASI',
+    'JENIS LAPORAN',
+    'NAMA KEGIATAN',
+    'TEMPAT KEGIATAN',
+    'LATITUDE',
+    'LONGITUDE',
+    'AKURASI GPS (M)',
+    'STATUS',
+    'DIVALIDASI OLEH',
+    'CATATAN ADMIN',
+  ];
+
+  const statusText = (s: FieldReport['status']) =>
+    s === 'approved' ? 'Disetujui' : s === 'rejected' ? 'Ditolak' : 'Menunggu';
+
+  const rows = reports.map((r, idx) => [
+    idx + 1,
+    r.activityDate,
+    r.employeeName,
+    r.employeeNip,
+    r.tempatTugas,
+    r.validasiUnitKerja || '-',
+    r.reportType,
+    r.activityName,
+    r.activityLocation,
+    r.latitude != null ? r.latitude.toFixed(6) : '-',
+    r.longitude != null ? r.longitude.toFixed(6) : '-',
+    r.gpsAccuracy != null ? Math.round(r.gpsAccuracy) : '-',
+    statusText(r.status),
+    r.validatedBy || '-',
+    r.validatorNote || '-',
+  ]);
+
+  const lines = [title, header, ...rows].map((r) =>
+    r.map(escapeCsvCell).join(',')
+  );
   return '\uFEFF' + lines.join('\r\n');
 }
 

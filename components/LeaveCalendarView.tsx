@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   Employee,
+  FieldReport,
   HolidayItem,
   LeaveRequest,
   LeaveSettings,
@@ -34,6 +35,7 @@ interface LeaveCalendarViewProps {
   selectedFacility: string;
   leaveSettings: LeaveSettings;
   leaveRequests?: LeaveRequest[];
+  fieldReports?: FieldReport[];
   onAssignLeave: (employeeId: string, day: number) => void;
   onCancelLeave: (emp: Employee, day: number) => void;
   onGoToSheet: () => void;
@@ -51,6 +53,37 @@ const FULL_DAY_NAMES = [
   'Jumat',
   'Sabtu',
 ] as const;
+
+const FIELD_REPORT_CODE_SET = new Set([
+  'DLAW',
+  'DLAK',
+  'DLP',
+  'SAKIT',
+  'UPACARA',
+]);
+
+function isFieldReportCode(code: string): boolean {
+  return FIELD_REPORT_CODE_SET.has(code.trim().toUpperCase());
+}
+
+function getCalendarCodeBg(code: string): string {
+  switch (code) {
+    case 'IZIN':
+      return 'bg-orange-500';
+    case 'DLAW':
+      return 'bg-cyan-700';
+    case 'DLAK':
+      return 'bg-sky-700';
+    case 'DLP':
+      return 'bg-indigo-600';
+    case 'SAKIT':
+      return 'bg-amber-600';
+    case 'UPACARA':
+      return 'bg-emerald-700';
+    default:
+      return 'bg-pink-600';
+  }
+}
 
 function shortenName(nama: string): string {
   const withoutTitle = nama.split(',')[0].trim();
@@ -71,6 +104,7 @@ export default function LeaveCalendarView({
   selectedFacility,
   leaveSettings,
   leaveRequests = [],
+  fieldReports = [],
   onAssignLeave,
   onCancelLeave,
   onGoToSheet,
@@ -103,43 +137,85 @@ export default function LeaveCalendarView({
     return map;
   }, [holidays, year, month, daysInMonth]);
 
-  // Build day -> list of employees on leave (CT or IZIN) automatically from currentMonthSchedule
-  const { leavesByDay, totalLeaveDays, uniqueLeaveEmployees, peakDay, peakCount } =
-    React.useMemo(() => {
-      const byDay = new Map<number, { emp: Employee; code: string }[]>();
-      const uniqueIds = new Set<string>();
-      let total = 0;
-      let bestDay: number | null = null;
-      let bestCount = 0;
+  // Build day -> list of employees on leave (CT/IZIN) OR approved Lapor (DLAW/DLAK/DLP/SAKIT/UPACARA)
+  const {
+    leavesByDay,
+    reportsByDay,
+    totalLeaveDays,
+    totalReportDays,
+    uniqueLeaveEmployees,
+    peakDay,
+    peakCount,
+  } = React.useMemo(() => {
+    const byDayLeave = new Map<number, { emp: Employee; code: string }[]>();
+    const byDayReport = new Map<
+      number,
+      { emp: Employee; code: string; report?: FieldReport }[]
+    >();
+    const uniqueIds = new Set<string>();
+    let totalLeave = 0;
+    let totalRep = 0;
+    let bestDay: number | null = null;
+    let bestCount = 0;
 
-      for (let d = 1; d <= daysInMonth; d++) {
-        const list: { emp: Employee; code: string }[] = [];
-        for (const emp of employees) {
-          const rawCode = monthSchedule[emp.id]?.[d];
-          const upper = rawCode ? rawCode.trim().toUpperCase() : '';
-          if (isLeaveCode(rawCode) || upper === 'IZIN') {
-            list.push({ emp, code: upper === 'IZIN' ? 'IZIN' : 'CT' });
-            uniqueIds.add(emp.id);
-            total++;
-          }
-        }
-        byDay.set(d, list);
-        if (list.length > bestCount) {
-          bestCount = list.length;
-          bestDay = d;
+    // Index approved field reports for this month by `${empId}:${day}` for rich activity metadata
+    const approvedReportMap = new Map<string, FieldReport>();
+    const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+    for (const rep of fieldReports) {
+      if (rep.status !== 'approved') continue;
+      if (!rep.activityDate || !rep.activityDate.startsWith(monthPrefix)) continue;
+      const dayNum = Number(rep.activityDate.slice(8, 10));
+      if (!dayNum) continue;
+      approvedReportMap.set(`${rep.employeeId}:${dayNum}`, rep);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const leaveList: { emp: Employee; code: string }[] = [];
+      const reportList: { emp: Employee; code: string; report?: FieldReport }[] = [];
+
+      for (const emp of employees) {
+        const rawCode = monthSchedule[emp.id]?.[d];
+        const upper = rawCode ? rawCode.trim().toUpperCase() : '';
+        const matchedReport = approvedReportMap.get(`${emp.id}:${d}`);
+
+        if (isLeaveCode(rawCode) || upper === 'IZIN') {
+          leaveList.push({ emp, code: upper === 'IZIN' ? 'IZIN' : 'CT' });
+          uniqueIds.add(emp.id);
+          totalLeave++;
+        } else if (isFieldReportCode(upper)) {
+          reportList.push({ emp, code: upper, report: matchedReport });
+          totalRep++;
+        } else if (matchedReport) {
+          reportList.push({
+            emp,
+            code: matchedReport.reportType,
+            report: matchedReport,
+          });
+          totalRep++;
         }
       }
 
-      return {
-        leavesByDay: byDay,
-        totalLeaveDays: total,
-        uniqueLeaveEmployees: uniqueIds.size,
-        peakDay: bestDay,
-        peakCount: bestCount,
-      };
-    }, [employees, monthSchedule, daysInMonth]);
+      byDayLeave.set(d, leaveList);
+      byDayReport.set(d, reportList);
 
-  // Approved leave months summary so user can jump directly to any month with validated leave
+      if (leaveList.length > bestCount) {
+        bestCount = leaveList.length;
+        bestDay = d;
+      }
+    }
+
+    return {
+      leavesByDay: byDayLeave,
+      reportsByDay: byDayReport,
+      totalLeaveDays: totalLeave,
+      totalReportDays: totalRep,
+      uniqueLeaveEmployees: uniqueIds.size,
+      peakDay: bestDay,
+      peakCount: bestCount,
+    };
+  }, [employees, monthSchedule, fieldReports, year, month, daysInMonth]);
+
+  // Approved leave & field report months summary so user can jump directly to any month with validated data
   const approvedMonths = React.useMemo(() => {
     const counts = new Map<string, { year: number; month: number; count: number }>();
     for (const req of leaveRequests) {
@@ -164,10 +240,20 @@ export default function LeaveCalendarView({
         }
       }
     }
+    for (const rep of fieldReports) {
+      if (rep.status !== 'approved' || !rep.activityDate) continue;
+      const [y, m] = rep.activityDate.split('-').map(Number);
+      if (y && m) {
+        const key = `${y}-${String(m).padStart(2, '0')}`;
+        const cur = counts.get(key) || { year: y, month: m, count: 0 };
+        cur.count++;
+        counts.set(key, cur);
+      }
+    }
     return Array.from(counts.values()).sort(
       (a, b) => a.year - b.year || a.month - b.month
     );
-  }, [leaveRequests]);
+  }, [leaveRequests, fieldReports]);
 
   const maxConcurrentAllowed = Math.max(
     1,
@@ -186,6 +272,11 @@ export default function LeaveCalendarView({
   const selectedDayLeaves = React.useMemo(
     () => leavesByDay.get(safeSelectedDay) || [],
     [leavesByDay, safeSelectedDay]
+  );
+
+  const selectedDayReports = React.useMemo(
+    () => reportsByDay.get(safeSelectedDay) || [],
+    [reportsByDay, safeSelectedDay]
   );
 
   // Lookup replacement employee name for each employee on leave on the selected day
@@ -241,25 +332,25 @@ export default function LeaveCalendarView({
       >
         <div className="p-4 lg:p-5">
           <div className="text-xs font-medium text-slate-500">
-            Total Hari Cuti (CT)
+            Total Hari Cuti (CT / IZIN)
           </div>
           <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-pink-700">
             {totalLeaveDays}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Otomatis tersinkron dari Sheet Jam Kerja
+            {uniqueLeaveEmployees} pegawai cuti · tersinkron dari Sheet
           </div>
         </div>
 
         <div className="p-4 lg:p-5">
           <div className="text-xs font-medium text-slate-500">
-            Pegawai Mengambil Cuti
+            Laporan Disetujui (Lapor)
           </div>
-          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-slate-900">
-            {uniqueLeaveEmployees}
+          <div className="mt-1.5 font-mono tabular-nums text-2xl font-semibold text-indigo-700">
+            {totalReportDays}
           </div>
-          <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Dari {employees.length} pegawai terfilter
+          <div className="mt-1 text-xs text-slate-500">
+            DLAW · DLAK · DLP · SAKIT · UPACARA
           </div>
         </div>
 
@@ -301,10 +392,10 @@ export default function LeaveCalendarView({
           <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-sm font-semibold text-slate-900">
-                Kalender Cuti Pegawai — {monthName} {year}
+                Kalender Cuti &amp; Lapor Pegawai — {monthName} {year}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Setiap perubahan kode <strong className="text-pink-700 font-mono">CT</strong> di Sheet Jam Kerja otomatis tampil pada tanggal terkait.
+                Cuti (<strong className="text-pink-700 font-mono">CT/IZIN</strong>) dan laporan disetujui (<strong className="text-indigo-700 font-mono">DLAW, DLAK, DLP, SAKIT, UPACARA</strong>) otomatis tampil di kalender.
               </p>
             </div>
 
@@ -332,11 +423,11 @@ export default function LeaveCalendarView({
             </div>
           </div>
 
-          {/* Quick-jump bar when approved leaves exist in other months */}
+          {/* Quick-jump bar when approved leaves or field reports exist */}
           {onJumpToMonth && approvedMonths.length > 0 && (
             <div className="px-5 py-2.5 bg-teal-50/70 border-b border-teal-100 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-medium text-teal-900">
-                Cuti/Izin Tervalidasi:
+                Cuti &amp; Lapor Tervalidasi:
               </span>
               {approvedMonths.map((item) => {
                 const isCurrent = item.year === year && item.month === month;
@@ -357,6 +448,28 @@ export default function LeaveCalendarView({
               })}
             </div>
           )}
+
+          {/* Compact Status Color Legend */}
+          <div className="px-5 py-2 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-600">
+            {(
+              [
+                { code: 'CT', label: 'Cuti', bg: 'bg-pink-600' },
+                { code: 'IZIN', label: 'Izin', bg: 'bg-orange-500' },
+                { code: 'DLAW', label: 'Dinas Luar Awal', bg: 'bg-cyan-700' },
+                { code: 'DLAK', label: 'Dinas Luar Akhir', bg: 'bg-sky-700' },
+                { code: 'DLP', label: 'Dinas Luar Penuh', bg: 'bg-indigo-600' },
+                { code: 'SAKIT', label: 'Sakit', bg: 'bg-amber-600' },
+                { code: 'UPACARA', label: 'Upacara', bg: 'bg-emerald-700' },
+              ] as const
+            ).map((item) => (
+              <span key={item.code} className="inline-flex items-center gap-1">
+                <span className={`w-2 h-2 rounded-xs ${item.bg} shrink-0`} />
+                <span className="font-mono font-semibold text-slate-700">
+                  {item.code}
+                </span>
+              </span>
+            ))}
+          </div>
 
           {/* 7-Column Weekday Header */}
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold">
@@ -390,6 +503,12 @@ export default function LeaveCalendarView({
               const isWeekend = dow === 0 || dow === 6;
               const holName = holidayMap.get(day);
               const leaveList = leavesByDay.get(day) || [];
+              const reportList = reportsByDay.get(day) || [];
+              const combinedList: {
+                emp: Employee;
+                code: string;
+                report?: FieldReport;
+              }[] = [...leaveList, ...reportList];
               const isSelected = day === safeSelectedDay;
               const isToday = isCurrentMonth && day === today.day;
               const overCap = leaveList.length > maxConcurrentAllowed;
@@ -407,7 +526,7 @@ export default function LeaveCalendarView({
                         : 'bg-white hover:bg-slate-50'
                   }`}
                 >
-                  {/* Top Row: Day Number + Leave Count */}
+                  {/* Top Row: Day Number + Counters */}
                   <div className="w-full flex items-center justify-between gap-1 mb-1">
                     <span className="inline-flex items-center gap-1">
                       <span
@@ -428,15 +547,22 @@ export default function LeaveCalendarView({
                       )}
                     </span>
 
-                    {leaveList.length > 0 && (
-                      <span
-                        className={`font-mono tabular-nums text-[10px] font-semibold ${
-                          overCap ? 'text-red-700' : 'text-pink-700'
-                        }`}
-                      >
-                        {leaveList.length} cuti
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {leaveList.length > 0 && (
+                        <span
+                          className={`font-mono tabular-nums text-[10px] font-semibold ${
+                            overCap ? 'text-red-700' : 'text-pink-700'
+                          }`}
+                        >
+                          {leaveList.length} cuti
+                        </span>
+                      )}
+                      {reportList.length > 0 && (
+                        <span className="font-mono tabular-nums text-[10px] font-semibold text-indigo-700">
+                          {reportList.length} lapor
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Holiday Label */}
@@ -449,23 +575,27 @@ export default function LeaveCalendarView({
                     </div>
                   )}
 
-                  {/* Employee Leave Entries */}
-                  {leaveList.length > 0 && (
+                  {/* Employee Leave + Approved Field Report Entries */}
+                  {combinedList.length > 0 && (
                     <div className="w-full space-y-1 mt-0.5">
-                      {leaveList.slice(0, 3).map(({ emp, code }) => (
+                      {combinedList.slice(0, 3).map(({ emp, code, report }) => (
                         <div
-                          key={emp.id}
-                          title={`${emp.nama} (${code}) — ${emp.tempatTugas}`}
-                          className={`w-full px-1.5 py-0.5 rounded text-white text-[10px] font-medium truncate leading-tight ${
-                            code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
-                          }`}
+                          key={`${emp.id}-${code}`}
+                          title={
+                            report
+                              ? `${emp.nama} (${code}: ${report.activityName} @ ${report.activityLocation})`
+                              : `${emp.nama} (${code}) — ${emp.tempatTugas}`
+                          }
+                          className={`w-full px-1.5 py-0.5 rounded text-white text-[10px] font-medium truncate leading-tight ${getCalendarCodeBg(code)}`}
                         >
-                          {code === 'IZIN' ? `[I] ${shortenName(emp.nama)}` : shortenName(emp.nama)}
+                          {code === 'CT'
+                            ? shortenName(emp.nama)
+                            : `[${code}] ${shortenName(emp.nama)}`}
                         </div>
                       ))}
-                      {leaveList.length > 3 && (
-                        <div className="text-[10px] font-mono font-medium text-pink-800 pl-0.5">
-                          +{leaveList.length - 3} lainnya
+                      {combinedList.length > 3 && (
+                        <div className="text-[10px] font-mono font-medium text-slate-700 pl-0.5">
+                          +{combinedList.length - 3} lainnya
                         </div>
                       )}
                     </div>
@@ -538,15 +668,15 @@ export default function LeaveCalendarView({
             </div>
           </div>
 
-          {/* Employees on Leave List */}
+          {/* Employees on Leave + Approved Field Reports List */}
           <div className="p-5 space-y-4">
             <div>
               <div className="text-xs font-semibold text-slate-700 mb-2.5">
-                Pegawai Cuti ({selectedDayLeaves.length})
+                Pegawai Cuti / Izin ({selectedDayLeaves.length})
               </div>
 
               {selectedDayLeaves.length === 0 ? (
-                <div className="py-6 px-4 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg text-xs text-slate-500 leading-relaxed">
+                <div className="py-5 px-4 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg text-xs text-slate-500 leading-relaxed">
                   Belum ada pegawai berstatus <strong className="font-mono text-pink-700">CT</strong> pada{' '}
                   {safeSelectedDay} {monthName}.
                   {readOnly
@@ -554,7 +684,7 @@ export default function LeaveCalendarView({
                     : ' Ubah kode di Sheet Jam Kerja menjadi CT atau tambahkan langsung di bawah.'}
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[300px] overflow-y-auto">
+                <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[240px] overflow-y-auto">
                   {selectedDayLeaves.map(({ emp, code }) => {
                     const replacementName = selectedDayReplacementByEmpId.get(
                       emp.id
@@ -567,9 +697,7 @@ export default function LeaveCalendarView({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${
-                                code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
-                              }`}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${getCalendarCodeBg(code)}`}
                             >
                               {code}
                             </span>
@@ -600,6 +728,53 @@ export default function LeaveCalendarView({
                       </li>
                     );
                   })}
+                </ul>
+              )}
+            </div>
+
+            {/* Approved Field Reports (DLAW / DLAK / DLP / SAKIT / UPACARA) */}
+            <div className="pt-3 border-t border-slate-200">
+              <div className="text-xs font-semibold text-slate-700 mb-2.5">
+                Lapor Disetujui — Dinas Luar, Sakit &amp; Upacara ({selectedDayReports.length})
+              </div>
+              {selectedDayReports.length === 0 ? (
+                <div className="py-4 px-4 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg text-xs text-slate-500">
+                  Belum ada laporan disetujui (DLAW / DLAK / DLP / SAKIT / UPACARA) pada{' '}
+                  {safeSelectedDay} {monthName}.
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[240px] overflow-y-auto">
+                  {selectedDayReports.map(({ emp, code, report }) => (
+                    <li
+                      key={`${emp.id}-${code}`}
+                      className="px-3 py-2.5 hover:bg-slate-50 space-y-0.5"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${getCalendarCodeBg(code)}`}
+                        >
+                          {code}
+                        </span>
+                        <span className="text-xs font-medium text-slate-900 truncate">
+                          {emp.nama}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {getShortFacilityName(emp.tempatTugas)} · {emp.jadwalJamKerja}
+                      </div>
+                      {report && (
+                        <div className="text-[11px] text-slate-700 leading-snug pt-0.5">
+                          <span className="font-medium">{report.activityName}</span>
+                          {report.activityLocation && (
+                            <span className="text-slate-500">
+                              {' '}
+                              · {report.activityLocation}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>

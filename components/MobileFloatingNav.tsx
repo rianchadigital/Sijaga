@@ -6,6 +6,7 @@ import {
   BarChart3,
   CalendarCheck2,
   CalendarDays,
+  Camera,
   ClipboardList,
   Download,
   FileBarChart2,
@@ -27,6 +28,7 @@ interface MobileFloatingNavProps {
   onSelectTab: (tab: ActiveTab) => void;
   leaveCountThisMonth: number;
   pendingLeaveCount: number;
+  pendingFieldReportCount?: number;
   isAdmin: boolean;
   canAccessAdminMenus: boolean;
   canValidateLeave: boolean;
@@ -53,6 +55,7 @@ const SHEET_NAV_ITEMS: SheetNavItem[] = [
   { id: 'sheet', label: 'Sheet Jam Kerja', icon: CalendarDays },
   { id: 'leave-calendar', label: 'Kalender Cuti', icon: CalendarCheck2 },
   { id: 'leave-request', label: 'Permohonan Cuti', icon: FilePenLine },
+  { id: 'field-report', label: 'Lapor', icon: Camera },
   {
     id: 'leave-recap',
     label: 'Rekap Cuti',
@@ -91,6 +94,7 @@ export default function MobileFloatingNav({
   onSelectTab,
   leaveCountThisMonth,
   pendingLeaveCount,
+  pendingFieldReportCount = 0,
   isAdmin,
   canAccessAdminMenus,
   canValidateLeave,
@@ -119,7 +123,8 @@ export default function MobileFloatingNav({
   const isMenuTabActive =
     activeTab !== 'sheet' &&
     activeTab !== 'leave-calendar' &&
-    activeTab !== 'leave-request';
+    activeTab !== 'leave-request' &&
+    activeTab !== 'field-report';
 
   const handleSelectAndClose = (tab: ActiveTab) => {
     onSelectTab(tab);
@@ -436,7 +441,31 @@ export default function MobileFloatingNav({
             )}
           </button>
 
-          {/* 4. Floating Menu Sheet */}
+          {/* 4. Lapor (DLAW/DLAK/DLP/SAKIT) */}
+          <button
+            type="button"
+            onClick={() => {
+              setSheetOpen(false);
+              onSelectTab('field-report');
+            }}
+            className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-teal-400 ${
+              activeTab === 'field-report' && !sheetOpen
+                ? 'bg-teal-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.45)]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Camera className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] font-medium leading-none tracking-tight whitespace-nowrap">
+              Lapor
+            </span>
+            {canValidateLeave && pendingFieldReportCount > 0 && (
+              <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 font-mono tabular-nums text-[9px] font-bold flex items-center justify-center leading-none">
+                {pendingFieldReportCount > 99 ? '99+' : pendingFieldReportCount}
+              </span>
+            )}
+          </button>
+
+          {/* 5. Floating Menu & Account Sheet */}
           <button
             type="button"
             onClick={() => setSheetOpen((v) => !v)}
@@ -444,39 +473,14 @@ export default function MobileFloatingNav({
             className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-teal-400 ${
               sheetOpen || isMenuTabActive
                 ? 'bg-white/15 text-white'
-                : 'text-slate-300 hover:text-white'
+                : isAdmin
+                  ? 'bg-teal-500/20 text-teal-200 border border-teal-400/25'
+                  : 'text-slate-300 hover:text-white'
             }`}
           >
             <LayoutGrid className="w-[18px] h-[18px] shrink-0" />
-            <span className="text-[10px] font-medium leading-none tracking-tight whitespace-nowrap">
-              Menu
-            </span>
-          </button>
-
-          {/* 5. Login Admin / PIC (or Akun when signed in) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isAdmin) {
-                setSheetOpen(true);
-              } else {
-                setSheetOpen(false);
-                onOpenAdminLogin();
-              }
-            }}
-            className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-teal-400 ${
-              isAdmin
-                ? 'bg-teal-500/20 text-teal-200 border border-teal-400/25'
-                : 'text-teal-300 hover:text-white'
-            }`}
-          >
-            {isAdmin ? (
-              <ShieldCheck className="w-[18px] h-[18px] shrink-0" />
-            ) : (
-              <LogIn className="w-[18px] h-[18px] shrink-0" />
-            )}
             <span className="text-[10px] font-semibold leading-none tracking-tight whitespace-nowrap">
-              {isAdmin ? 'Akun' : 'Login'}
+              Menu
             </span>
           </button>
         </div>

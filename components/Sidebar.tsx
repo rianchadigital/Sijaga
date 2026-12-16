@@ -5,6 +5,7 @@ import {
   BarChart3,
   CalendarCheck2,
   CalendarDays,
+  Camera,
   ClipboardList,
   FileBarChart2,
   FilePenLine,
@@ -37,6 +38,7 @@ interface SidebarProps {
   onQuickFilterJadwalGroup: (group: string) => void;
   leaveCountThisMonth: number;
   pendingLeaveCount: number;
+  pendingFieldReportCount?: number;
   isAdmin: boolean;
   canAccessAdminMenus: boolean;
   canValidateLeave: boolean;
@@ -65,6 +67,11 @@ const NAV_ITEMS: NavItemDef[] = [
     label: 'Permohonan Cuti',
     adminLabel: 'Permohonan & Validasi Cuti',
     icon: FilePenLine,
+  },
+  {
+    id: 'field-report',
+    label: 'Lapor',
+    icon: Camera,
   },
   {
     id: 'leave-recap',
@@ -109,6 +116,7 @@ export default function Sidebar({
   onQuickFilterJadwalGroup,
   leaveCountThisMonth,
   pendingLeaveCount,
+  pendingFieldReportCount = 0,
   isAdmin,
   canAccessAdminMenus,
   canValidateLeave,
@@ -230,6 +238,19 @@ export default function Sidebar({
                     }`}
                   >
                     {pendingLeaveCount}
+                  </span>
+                )}
+              {item.id === 'field-report' &&
+                canValidateLeave &&
+                pendingFieldReportCount > 0 && (
+                  <span
+                    className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    {pendingFieldReportCount}
                   </span>
                 )}
             </button>

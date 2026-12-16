@@ -3,7 +3,7 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 
 const DB_PATH = path.join(process.cwd(), 'data', 'sijaga-db.json');
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_BODY_BYTES = 12 * 1024 * 1024;
 
 interface LocalServerDbRecord {
   version: string;
@@ -12,6 +12,7 @@ interface LocalServerDbRecord {
     employees?: unknown[];
     schedules?: Record<string, Record<string, Record<string, string>>>;
     leaveRequests?: unknown[];
+    fieldReports?: unknown[];
     shiftCodes?: unknown[];
     holidays?: unknown[];
     leaveQuotas?: Record<string, number>;
@@ -109,7 +110,7 @@ export async function POST(req: NextRequest) {
     const contentLength = Number(req.headers.get('content-length') || 0);
     if (contentLength > MAX_BODY_BYTES) {
       return NextResponse.json(
-        { ok: false, error: 'Ukuran data melebihi batas 4 MB.' },
+        { ok: false, error: 'Ukuran data melebihi batas 12 MB.' },
         { status: 413 }
       );
     }
@@ -291,6 +292,59 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (action === 'submitFieldReport') {
+      const reportId = typeof payload.id === 'string' ? payload.id.trim() : '';
+      if (!reportId) {
+        return NextResponse.json(
+          { ok: false, error: 'ID laporan kegiatan tidak valid.' },
+          { status: 400 }
+        );
+      }
+
+      const result = await enqueueWrite(async () => {
+        const existing = await readLocalDb();
+        const prevData = existing?.data || {};
+        const prevList = Array.isArray(prevData.fieldReports)
+          ? prevData.fieldReports
+          : [];
+        const alreadyExists = prevList.some(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            (item as { id?: unknown }).id === reportId
+        );
+        if (alreadyExists) {
+          return {
+            duplicate: true,
+            version: existing?.version || String(Date.now()),
+            serverTime: new Date().toISOString(),
+          };
+        }
+
+        const nextVersion = String(Date.now());
+        const nowIso = new Date().toISOString();
+        const nextRecord: LocalServerDbRecord = {
+          version: nextVersion,
+          updatedAt: nowIso,
+          data: {
+            ...prevData,
+            fieldReports: [payload, ...prevList],
+          },
+        };
+        await writeLocalDb(nextRecord);
+        return {
+          duplicate: false,
+          version: nextVersion,
+          serverTime: nowIso,
+        };
+      });
+
+      return NextResponse.json(
+        { ok: true, ...result },
+        { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
+
     if (action === 'pushAll') {
       const result = await enqueueWrite(async () => {
         const existing = await readLocalDb();
@@ -323,6 +377,9 @@ export async function POST(req: NextRequest) {
             leaveRequests: Array.isArray(payload.leaveRequests)
               ? payload.leaveRequests
               : prevData.leaveRequests,
+            fieldReports: Array.isArray(payload.fieldReports)
+              ? payload.fieldReports
+              : prevData.fieldReports,
             shiftCodes: Array.isArray(payload.shiftCodes)
               ? payload.shiftCodes
               : prevData.shiftCodes,

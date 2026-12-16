@@ -36,6 +36,8 @@ function getTabTitle(activeTab: ActiveTab, canValidateLeave: boolean): string {
       return 'Kalender Cuti';
     case 'leave-request':
       return canValidateLeave ? 'Permohonan & Validasi Cuti' : 'Permohonan Cuti';
+    case 'field-report':
+      return 'Lapor';
     case 'leave-recap':
       return 'Rekap & Kekuatan Cuti';
     case 'reports':
@@ -115,7 +117,8 @@ export default function TopHeader({
             activeTab === 'recap' ||
             activeTab === 'reports' ||
             activeTab === 'leave-calendar' ||
-            activeTab === 'leave-recap') && (
+            activeTab === 'leave-recap' ||
+            activeTab === 'field-report') && (
             <>
               <span
                 className="hidden sm:inline text-slate-300 shrink-0"
