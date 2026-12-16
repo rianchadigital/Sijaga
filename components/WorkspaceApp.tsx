@@ -37,7 +37,11 @@ import {
   ImportedCsvResult,
   triggerCsvDownload,
 } from '@/lib/csv';
-import { DEFAULT_LEAVE_SETTINGS, isLeaveCode } from '@/lib/leave-utils';
+import {
+  computeRequestedLeaveDates,
+  DEFAULT_LEAVE_SETTINGS,
+  isLeaveCode,
+} from '@/lib/leave-utils';
 import { computeWorkReport, exportWorkReportToCsv } from '@/lib/report-utils';
 import {
   getDefaultAdminAccounts,
@@ -45,10 +49,14 @@ import {
 } from '@/lib/auth-utils';
 import { resolveLeaveRequestPic } from '@/lib/whatsapp-utils';
 import {
+  canAccountAccessAdminMenus,
   canAccountEditSchedule,
   canAccountManageUsers,
+  canAccountValidateAnyLeave,
   canAccountValidateUnit,
+  getCoordinatorDefaultJadwalGroup,
   getDefaultPicWaContacts,
+  isCoordinatorRole,
   mergePicWaContactsWithDefaults,
   normalizeAdminAccount,
   normalizeEmployeeRecord,
@@ -161,6 +169,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const [hydrated, setHydrated] = React.useState(false);
   const [autoRefreshSeconds, setAutoRefreshSeconds] = React.useState(2);
   const [filters, setFilters] = React.useState<FilterState>(DEFAULT_FILTERS);
+  const [pendingScheduleEdits, setPendingScheduleEdits] = React.useState(0);
+  const [savingSchedule, setSavingSchedule] = React.useState(false);
 
   const activeAdmin = React.useMemo(() => {
     if (!currentAdmin) return null;
@@ -169,10 +179,16 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   }, [currentAdmin, adminAccounts]);
 
   const isAdmin = activeAdmin !== null;
+  const isCoordinator = isCoordinatorRole(activeAdmin);
+  const hasFullAdminMenus = canAccountAccessAdminMenus(activeAdmin);
+  const canValidateLeave = canAccountValidateAnyLeave(activeAdmin);
   const canEditSchedule = canAccountEditSchedule(activeAdmin);
   const canManageUsers = canAccountManageUsers(activeAdmin);
   const activeTab: ActiveTab =
-    rawActiveTab === 'settings' && !canManageUsers ? 'sheet' : rawActiveTab;
+    (rawActiveTab === 'settings' && !canManageUsers) ||
+    (ADMIN_ONLY_TABS.has(rawActiveTab) && !hasFullAdminMenus)
+      ? 'sheet'
+      : rawActiveTab;
 
   // Synchronization refs (in-memory only — zero localStorage/sessionStorage)
   const defaultAdminsRef = React.useRef<AdminAccount[]>([]);
@@ -181,6 +197,14 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const inFlightPushRef = React.useRef<boolean>(false);
   const pendingPushRef = React.useRef<boolean>(false);
   const pushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasUnsavedScheduleRef = React.useRef<boolean>(false);
+  const savedSchedulesSnapshotRef = React.useRef<ScheduleStore | null>(null);
+  const rawSchedulesRef = React.useRef<ScheduleStore>(schedules);
+  const openedFromPortalRef = React.useRef<boolean>(false);
+
+  React.useEffect(() => {
+    rawSchedulesRef.current = schedules;
+  }, [schedules]);
 
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = React.useCallback((message: string) => {
@@ -218,8 +242,16 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           )
         );
       }
-      if (hasSchedules) {
+      if (
+        hasSchedules &&
+        (!hasUnsavedScheduleRef.current || Boolean(meta?.recordSyncMeta))
+      ) {
         setSchedules(pulled.schedules as ScheduleStore);
+        if (meta?.recordSyncMeta && hasUnsavedScheduleRef.current) {
+          hasUnsavedScheduleRef.current = false;
+          savedSchedulesSnapshotRef.current = null;
+          setPendingScheduleEdits(0);
+        }
       }
       if (
         Array.isArray(pulled.leaveRequests) &&
@@ -336,6 +368,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           url.searchParams.get('portal') === 'admin' ||
           url.hash === '#admin';
         if (wantsPortal) {
+          openedFromPortalRef.current = true;
           url.searchParams.delete('portal');
           if (url.hash === '#admin') url.hash = '';
           window.history.replaceState({}, '', url.pathname + url.search);
@@ -384,12 +417,46 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const monthKey = getMonthKey(filters.year, filters.month);
 
+  // Authoritative overlay: ensure every validated/approved leave request (CT / IZIN)
+  // is ALWAYS reflected on the schedule & calendar across all browsers, even if DB_JADWAL lags.
+  const effectiveSchedules = React.useMemo<ScheduleStore>(() => {
+    const approved = leaveRequests.filter((r) => r.status === 'approved');
+    if (approved.length === 0) return schedules;
+
+    const nextStore: ScheduleStore = { ...schedules };
+    const clonedMonths = new Set<string>();
+
+    for (const req of approved) {
+      const dates =
+        Array.isArray(req.dates) && req.dates.length > 0
+          ? req.dates
+          : computeRequestedLeaveDates(req.startDate, req.endDate, holidays, true)
+              .dates;
+
+      for (const d of dates) {
+        const mKey = getMonthKey(d.year, d.month);
+        if (!clonedMonths.has(mKey)) {
+          const baseMonth =
+            nextStore[mKey] ||
+            generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
+          nextStore[mKey] = { ...baseMonth };
+          clonedMonths.add(mKey);
+        }
+        const monthMap = nextStore[mKey];
+        const empRow = { ...(monthMap[req.employeeId] || {}) };
+        empRow[d.day] = req.leaveCode;
+        monthMap[req.employeeId] = empRow;
+      }
+    }
+    return nextStore;
+  }, [schedules, leaveRequests, employees, holidays]);
+
   // Automatically apply default schedule rules (Sabtu/Minggu/Libur Nasional = OFF,
   // Rajal: Sen=Rajal S, Sel-Kam=Rajal N, Jum=Rajal J; Manajemen: Sen-Kam=Normal, Jum=Normal J)
-  // for any month that has not yet been manually modified.
+  // for any month that has not yet been manually modified, with approved leaves overlaid.
   const currentMonthSchedule = React.useMemo(() => {
-    if (schedules[monthKey]) {
-      return schedules[monthKey];
+    if (effectiveSchedules[monthKey]) {
+      return effectiveSchedules[monthKey];
     }
     return generateMonthScheduleForEmployees(
       employees,
@@ -397,12 +464,12 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       filters.month,
       holidays
     );
-  }, [schedules, monthKey, employees, filters.year, filters.month, holidays]);
+  }, [effectiveSchedules, monthKey, employees, filters.year, filters.month, holidays]);
 
   // Keep latest state snapshot in ref for race-free write-through sync to GAS
   const latestStateRef = React.useRef({
     employees,
-    schedules,
+    schedules: effectiveSchedules,
     monthKey,
     currentMonthSchedule,
     leaveRequests,
@@ -418,7 +485,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   React.useEffect(() => {
     latestStateRef.current = {
       employees,
-      schedules,
+      schedules: effectiveSchedules,
       monthKey,
       currentMonthSchedule,
       leaveRequests,
@@ -432,7 +499,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     };
   }, [
     employees,
-    schedules,
+    effectiveSchedules,
     monthKey,
     currentMonthSchedule,
     leaveRequests,
@@ -445,10 +512,18 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     spreadsheetDb,
   ]);
 
-  const flushGasPush = React.useCallback(async () => {
-    if (inFlightPushRef.current) return;
+  const flushGasPush = React.useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    if (inFlightPushRef.current) {
+      pendingPushRef.current = true;
+      return { ok: true };
+    }
     inFlightPushRef.current = true;
     isPushingRef.current = true;
+    let lastError: string | undefined;
+    let anySucceeded = false;
 
     try {
       let shouldContinue = true;
@@ -458,44 +533,62 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         const webAppUrl = (snap.spreadsheetDb.gasWebAppUrl || '').trim();
         if (!webAppUrl) {
           pendingPushRef.current = false;
-          break;
+          return { ok: true };
         }
 
-        try {
-          const payload: GasDatabasePayload = {
-            employees: snap.employees,
-            schedules: {
-              ...snap.schedules,
-              [snap.monthKey]: snap.currentMonthSchedule,
-            },
-            leaveRequests: snap.leaveRequests,
-            shiftCodes: snap.shiftCodes,
-            holidays: snap.holidays,
-            leaveQuotas: snap.leaveQuotas,
-            leaveSettings: snap.leaveSettings,
-            picWaContacts: snap.picWaContacts,
-            adminAccounts: snap.adminAccounts,
-          };
-          const res = await callGasEndpoint({
-            webAppUrl,
-            token: (snap.spreadsheetDb.gasApiToken || '').trim(),
-            action: 'pushAll',
-            payload,
-          });
-          if (typeof res.version === 'string' && res.version) {
-            lastDbVersionRef.current = res.version;
+        const payload: GasDatabasePayload = {
+          employees: snap.employees,
+          schedules: {
+            ...snap.schedules,
+            [snap.monthKey]: snap.currentMonthSchedule,
+          },
+          leaveRequests: snap.leaveRequests,
+          shiftCodes: snap.shiftCodes,
+          holidays: snap.holidays,
+          leaveQuotas: snap.leaveQuotas,
+          leaveSettings: snap.leaveSettings,
+          picWaContacts: snap.picWaContacts,
+          adminAccounts: snap.adminAccounts,
+        };
+
+        let pushedThisCycle = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await callGasEndpoint({
+              webAppUrl,
+              token: (snap.spreadsheetDb.gasApiToken || '').trim(),
+              action: 'pushAll',
+              payload,
+            });
+            if (typeof res.version === 'string' && res.version) {
+              lastDbVersionRef.current = res.version;
+            }
+            setSpreadsheetDb((prev) => ({
+              ...prev,
+              gasSpreadsheetName:
+                typeof res.spreadsheetName === 'string'
+                  ? res.spreadsheetName
+                  : prev.gasSpreadsheetName,
+              gasLastSyncedAt: new Date().toISOString(),
+              gasLastSyncSummary: 'Sinkronisasi otomatis ke GAS berhasil',
+            }));
+            pushedThisCycle = true;
+            anySucceeded = true;
+            lastError = undefined;
+            break;
+          } catch (err) {
+            lastError =
+              err instanceof Error
+                ? err.message
+                : 'Gagal menyimpan ke Google Apps Script';
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 900));
+            }
           }
-          setSpreadsheetDb((prev) => ({
-            ...prev,
-            gasSpreadsheetName:
-              typeof res.spreadsheetName === 'string'
-                ? res.spreadsheetName
-                : prev.gasSpreadsheetName,
-            gasLastSyncedAt: new Date().toISOString(),
-            gasLastSyncSummary: 'Sinkronisasi otomatis ke GAS berhasil',
-          }));
-        } catch {
-          // Keep UI responsive; next mutation or manual Push can retry
+        }
+
+        if (!pushedThisCycle && !pendingPushRef.current) {
+          break;
         }
 
         if (pendingPushRef.current) {
@@ -507,6 +600,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       inFlightPushRef.current = false;
       isPushingRef.current = false;
     }
+
+    return { ok: anySucceeded && !lastError, error: lastError };
   }, []);
 
   const scheduleGasPush = React.useCallback(
@@ -593,11 +688,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleVisibilityChange);
     };
   }, [
     hydrated,
@@ -607,7 +704,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     applyRemoteGasData,
   ]);
 
-  // Count total leave days (CT) this month across all employees for sidebar indicator
+  // Count total leave/permission days (CT & IZIN) this month across all employees for sidebar indicator
   const leaveCountThisMonth = React.useMemo(() => {
     const days = getDaysInMonth(filters.year, filters.month);
     let total = 0;
@@ -615,13 +712,15 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       const row = currentMonthSchedule[emp.id];
       if (!row) continue;
       for (let d = 1; d <= days; d++) {
-        if (isLeaveCode(row[d])) total++;
+        const code = (row[d] || '').trim().toUpperCase();
+        if (isLeaveCode(row[d]) || code === 'IZIN') total++;
       }
     }
     return total;
   }, [employees, currentMonthSchedule, filters.year, filters.month]);
 
   const pendingLeaveCount = React.useMemo(() => {
+    if (!canValidateLeave) return 0;
     const pending = leaveRequests.filter((r) => r.status === 'pending');
     if (!activeAdmin || activeAdmin.role !== 'pic') {
       return pending.length;
@@ -636,7 +735,14 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       );
       return canAccountValidateUnit(activeAdmin, pic.unit);
     }).length;
-  }, [leaveRequests, activeAdmin, employees, picWaContacts, adminAccounts]);
+  }, [
+    canValidateLeave,
+    leaveRequests,
+    activeAdmin,
+    employees,
+    picWaContacts,
+    adminAccounts,
+  ]);
 
   // Distinct filter options derived from live employee roster + canonical schedule groups (incl. PJLP)
   const { facilities, jadwalGroups, statuses, jabatans } = React.useMemo(() => {
@@ -742,7 +848,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleSelectTab = React.useCallback(
     (tab: ActiveTab) => {
-      if (!isAdmin && ADMIN_ONLY_TABS.has(tab)) {
+      if (!hasFullAdminMenus && ADMIN_ONLY_TABS.has(tab)) {
         return;
       }
       if (tab === 'settings' && !canManageUsers) {
@@ -750,13 +856,32 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       setActiveTab(tab);
     },
-    [isAdmin, canManageUsers]
+    [hasFullAdminMenus, canManageUsers]
   );
 
   const handleAdminLoginSuccess = React.useCallback(
     (account: AdminAccount) => {
       const normalized = normalizeAdminAccount(account);
       setCurrentAdmin(normalized);
+
+      if (normalized.role === 'coordinator') {
+        openedFromPortalRef.current = false;
+        setActiveTab('sheet');
+        const defaultGroup = getCoordinatorDefaultJadwalGroup(normalized);
+        if (defaultGroup) {
+          setFilters((prev) => ({ ...prev, jadwalJamKerja: defaultGroup }));
+          showToast(
+            `Masuk sebagai ${normalized.displayName} — Menampilkan jadwal ${defaultGroup} (Mode Edit Jadwal).`
+          );
+          return;
+        }
+      } else if (openedFromPortalRef.current) {
+        openedFromPortalRef.current = false;
+        if (canAccountValidateAnyLeave(normalized)) {
+          setActiveTab('leave-request');
+        }
+      }
+
       showToast(
         `Masuk sebagai ${normalized.displayName} (${normalized.roleTitle}).`
       );
@@ -765,14 +890,31 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   );
 
   const handleLogoutAdmin = React.useCallback(() => {
+    const wasCoordinator = isCoordinatorRole(activeAdmin);
     setCurrentAdmin(null);
     setActiveTab((prev) => (ADMIN_ONLY_TABS.has(prev) ? 'sheet' : prev));
-    showToast('Keluar dari mode Admin/PIC.');
-  }, [showToast]);
+    if (wasCoordinator) {
+      setFilters((prev) => ({ ...prev, jadwalJamKerja: '' }));
+    }
+    showToast(
+      wasCoordinator
+        ? 'Keluar dari mode PIC Koordinator.'
+        : 'Keluar dari mode Admin/PIC.'
+    );
+  }, [activeAdmin, showToast]);
+
+  const markScheduleDraftEdit = React.useCallback(() => {
+    if (!hasUnsavedScheduleRef.current) {
+      savedSchedulesSnapshotRef.current = rawSchedulesRef.current;
+      hasUnsavedScheduleRef.current = true;
+    }
+    setPendingScheduleEdits((c) => c + 1);
+  }, []);
 
   const handleSetCell = React.useCallback(
     (employeeId: string, day: number, code: string) => {
       if (!canEditSchedule) return;
+      markScheduleDraftEdit();
       setSchedules((prev) => {
         const existingMonth =
           prev[monthKey] ||
@@ -796,21 +938,21 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           },
         };
       });
-      scheduleGasPush(false);
     },
     [
       canEditSchedule,
+      markScheduleDraftEdit,
       monthKey,
       employees,
       filters.year,
       filters.month,
       holidays,
-      scheduleGasPush,
     ]
   );
 
   const handleAutoFillFiltered = React.useCallback(() => {
     if (!canEditSchedule) return;
+    markScheduleDraftEdit();
     const holidayDates = new Set(holidays.map((h) => h.date));
     setSchedules((prev) => {
       const baseMonth =
@@ -832,25 +974,25 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
-    scheduleGasPush(true);
     showToast(
-      `Pola jadwal otomatis diterapkan untuk ${filteredEmployees.length} pegawai (${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}).`
+      `Pola jadwal otomatis diterapkan untuk ${filteredEmployees.length} pegawai. Klik "Simpan Jadwal" untuk menyimpan ke database.`
     );
   }, [
     canEditSchedule,
+    markScheduleDraftEdit,
     holidays,
     monthKey,
     employees,
     filteredEmployees,
     filters.year,
     filters.month,
-    scheduleGasPush,
     showToast,
   ]);
 
   const handleAutoFillRow = React.useCallback(
     (emp: Employee) => {
       if (!canEditSchedule) return;
+      markScheduleDraftEdit();
       const holidayDates = new Set(holidays.map((h) => h.date));
       setSchedules((prev) => {
         const baseMonth =
@@ -874,17 +1016,18 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           },
         };
       });
-      scheduleGasPush(true);
-      showToast(`Pola otomatis diterapkan untuk ${emp.nama}.`);
+      showToast(
+        `Pola otomatis diterapkan untuk ${emp.nama}. Klik "Simpan Jadwal" untuk menyimpan.`
+      );
     },
     [
       canEditSchedule,
+      markScheduleDraftEdit,
       holidays,
       monthKey,
       employees,
       filters.year,
       filters.month,
-      scheduleGasPush,
       showToast,
     ]
   );
@@ -892,6 +1035,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const handleClearRow = React.useCallback(
     (emp: Employee) => {
       if (!canEditSchedule) return;
+      markScheduleDraftEdit();
       setSchedules((prev) => {
         const baseMonth =
           prev[monthKey] ||
@@ -905,28 +1049,30 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         nextMonth[emp.id] = {};
         return { ...prev, [monthKey]: nextMonth };
       });
-      scheduleGasPush(true);
-      showToast(`Jadwal ${emp.nama} dikosongkan.`);
+      showToast(
+        `Jadwal ${emp.nama} dikosongkan. Klik "Simpan Jadwal" untuk menyimpan.`
+      );
     },
     [
       canEditSchedule,
+      markScheduleDraftEdit,
       monthKey,
       employees,
       filters.year,
       filters.month,
       holidays,
-      scheduleGasPush,
       showToast,
     ]
   );
 
   const handleCopyPreviousMonth = React.useCallback(() => {
     if (!canEditSchedule) return;
+    markScheduleDraftEdit();
     const prevMonth = filters.month === 1 ? 12 : filters.month - 1;
     const prevYear = filters.month === 1 ? filters.year - 1 : filters.year;
     const prevKey = getMonthKey(prevYear, prevMonth);
     const source =
-      schedules[prevKey] ||
+      effectiveSchedules[prevKey] ||
       generateMonthScheduleForEmployees(employees, prevYear, prevMonth, holidays);
 
     const daysInTarget = getDaysInMonth(filters.year, filters.month);
@@ -951,25 +1097,25 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
-    scheduleGasPush(true);
     showToast(
-      `Jadwal disalin dari ${INDONESIAN_MONTHS[prevMonth - 1]} ${prevYear} untuk ${filteredEmployees.length} pegawai.`
+      `Jadwal disalin dari ${INDONESIAN_MONTHS[prevMonth - 1]} ${prevYear}. Klik "Simpan Jadwal" untuk menyimpan.`
     );
   }, [
     canEditSchedule,
+    markScheduleDraftEdit,
     filters.month,
     filters.year,
-    schedules,
+    effectiveSchedules,
     employees,
     holidays,
     monthKey,
     filteredEmployees,
-    scheduleGasPush,
     showToast,
   ]);
 
   const handleClearFiltered = React.useCallback(() => {
     if (!canEditSchedule) return;
+    markScheduleDraftEdit();
     setSchedules((prev) => {
       const baseMonth =
         prev[monthKey] ||
@@ -985,21 +1131,81 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       }
       return { ...prev, [monthKey]: nextMonth };
     });
-    scheduleGasPush(true);
     showToast(
-      `Jadwal dikosongkan untuk ${filteredEmployees.length} pegawai pada ${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}.`
+      `Jadwal dikosongkan untuk ${filteredEmployees.length} pegawai. Klik "Simpan Jadwal" untuk menyimpan.`
     );
   }, [
     canEditSchedule,
+    markScheduleDraftEdit,
     monthKey,
     employees,
     holidays,
     filteredEmployees,
     filters.month,
     filters.year,
-    scheduleGasPush,
     showToast,
   ]);
+
+  const handleSaveScheduleChanges = React.useCallback(async () => {
+    if (!canEditSchedule) return;
+    setSavingSchedule(true);
+    try {
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
+      }
+      while (inFlightPushRef.current) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: effectiveSchedules,
+        monthKey,
+        currentMonthSchedule,
+      };
+
+      const webAppUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+      if (webAppUrl) {
+        const res = await flushGasPush();
+        if (!res.ok) {
+          showToast(
+            `Gagal menyimpan settingan jadwal ke database GAS: ${res.error || 'Periksa koneksi.'}`
+          );
+          return;
+        }
+      }
+
+      hasUnsavedScheduleRef.current = false;
+      savedSchedulesSnapshotRef.current = null;
+      setPendingScheduleEdits(0);
+      showToast(
+        `Settingan jadwal ${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year} berhasil disimpan & disinkronkan ke semua browser.`
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  }, [
+    canEditSchedule,
+    effectiveSchedules,
+    monthKey,
+    currentMonthSchedule,
+    spreadsheetDb.gasWebAppUrl,
+    flushGasPush,
+    filters.month,
+    filters.year,
+    showToast,
+  ]);
+
+  const handleDiscardScheduleChanges = React.useCallback(() => {
+    if (savedSchedulesSnapshotRef.current) {
+      setSchedules(savedSchedulesSnapshotRef.current);
+    }
+    hasUnsavedScheduleRef.current = false;
+    savedSchedulesSnapshotRef.current = null;
+    setPendingScheduleEdits(0);
+    showToast('Perubahan jadwal yang belum disimpan dibatalkan.');
+  }, [showToast]);
 
   const handleUpdateHolidays = React.useCallback(
     (nextHolidays: HolidayItem[]) => {
@@ -1035,8 +1241,49 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleAssignLeave = React.useCallback(
     (employeeId: string, day: number) => {
-      if (!canEditSchedule) return;
-      handleSetCell(employeeId, day, 'CT');
+      if (!canEditSchedule || isCoordinator) return;
+      const prev = rawSchedulesRef.current;
+      const existingMonth =
+        prev[monthKey] ||
+        generateMonthScheduleForEmployees(
+          employees,
+          filters.year,
+          filters.month,
+          holidays
+        );
+      const nextMonth = {
+        ...existingMonth,
+        [employeeId]: {
+          ...(existingMonth[employeeId] || {}),
+          [day]: 'CT',
+        },
+      };
+      const nextSchedules: ScheduleStore = {
+        ...prev,
+        [monthKey]: nextMonth,
+      };
+      setSchedules(nextSchedules);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: {
+          ...effectiveSchedules,
+          [monthKey]: {
+            ...currentMonthSchedule,
+            [employeeId]: {
+              ...(currentMonthSchedule[employeeId] || {}),
+              [day]: 'CT',
+            },
+          },
+        },
+        currentMonthSchedule: {
+          ...currentMonthSchedule,
+          [employeeId]: {
+            ...(currentMonthSchedule[employeeId] || {}),
+            [day]: 'CT',
+          },
+        },
+      };
+      void flushGasPush();
       const emp = employees.find((e) => e.id === employeeId);
       showToast(
         `${emp ? emp.nama : 'Pegawai'} ditetapkan Cuti (CT) pada ${day} ${INDONESIAN_MONTHS[filters.month - 1]} ${filters.year}.`
@@ -1044,17 +1291,22 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     },
     [
       canEditSchedule,
-      handleSetCell,
+      isCoordinator,
+      monthKey,
       employees,
-      filters.month,
       filters.year,
+      filters.month,
+      holidays,
+      effectiveSchedules,
+      currentMonthSchedule,
+      flushGasPush,
       showToast,
     ]
   );
 
   const handleCancelLeave = React.useCallback(
     (emp: Employee, day: number) => {
-      if (!canEditSchedule) return;
+      if (!canEditSchedule || isCoordinator) return;
       const holidayDates = new Set(holidays.map((h) => h.date));
       const defaultRow = generateEmployeeMonthSchedule(
         emp,
@@ -1063,17 +1315,64 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         holidayDates
       );
       const restoredCode = defaultRow[day] || '';
-      handleSetCell(emp.id, day, restoredCode);
+      const prev = rawSchedulesRef.current;
+      const existingMonth =
+        prev[monthKey] ||
+        generateMonthScheduleForEmployees(
+          employees,
+          filters.year,
+          filters.month,
+          holidays
+        );
+      const nextEmpRow = { ...(existingMonth[emp.id] || {}) };
+      if (restoredCode) {
+        nextEmpRow[day] = restoredCode;
+      } else {
+        delete nextEmpRow[day];
+      }
+      const nextMonth = {
+        ...existingMonth,
+        [emp.id]: nextEmpRow,
+      };
+      setSchedules({
+        ...prev,
+        [monthKey]: nextMonth,
+      });
+
+      const nextEffRow = { ...(currentMonthSchedule[emp.id] || {}) };
+      if (restoredCode) {
+        nextEffRow[day] = restoredCode;
+      } else {
+        delete nextEffRow[day];
+      }
+      const nextEffMonth = {
+        ...currentMonthSchedule,
+        [emp.id]: nextEffRow,
+      };
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: {
+          ...effectiveSchedules,
+          [monthKey]: nextEffMonth,
+        },
+        currentMonthSchedule: nextEffMonth,
+      };
+      void flushGasPush();
       showToast(
         `Cuti ${emp.nama} tgl ${day} dibatalkan (dikembalikan ke ${restoredCode || 'kosong'}).`
       );
     },
     [
       canEditSchedule,
+      isCoordinator,
       holidays,
       filters.year,
       filters.month,
-      handleSetCell,
+      monthKey,
+      employees,
+      currentMonthSchedule,
+      effectiveSchedules,
+      flushGasPush,
       showToast,
     ]
   );
@@ -1120,7 +1419,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [spreadsheetDb.gasWebAppUrl, spreadsheetDb.gasApiToken, showToast]
   );
 
-  // Admin / PIC Approves Leave Request -> Auto-writes CT / IZIN across all affected months & syncs to GAS
+  // Admin / PIC Approves Leave Request -> Auto-writes CT / IZIN across all affected months & syncs immediately to GAS
   const handleApproveLeaveRequest = React.useCallback(
     (requestId: string, note: string) => {
       if (!activeAdmin) return;
@@ -1141,46 +1440,81 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         return;
       }
 
-      setSchedules((prev) => {
-        const nextStore = { ...prev };
-        for (const d of target.dates) {
-          const mKey = getMonthKey(d.year, d.month);
-          const baseMonth =
-            nextStore[mKey] ||
-            generateMonthScheduleForEmployees(
-              employees,
-              d.year,
-              d.month,
-              holidays
-            );
-          const existingEmpRow = { ...(baseMonth[target.employeeId] || {}) };
-          existingEmpRow[d.day] = target.leaveCode;
-          nextStore[mKey] = {
-            ...baseMonth,
-            [target.employeeId]: existingEmpRow,
-          };
-        }
-        return nextStore;
-      });
+      const reqDates =
+        Array.isArray(target.dates) && target.dates.length > 0
+          ? target.dates
+          : computeRequestedLeaveDates(
+              target.startDate,
+              target.endDate,
+              holidays,
+              true
+            ).dates;
 
-      setLeaveRequests((prev) =>
-        prev.map((r) =>
-          r.id === requestId
-            ? {
-                ...r,
-                status: 'approved',
-                validatedBy: activeAdmin.displayName,
-                validatedRole: activeAdmin.roleTitle,
-                validatedAt: new Date().toISOString(),
-                validatorNote: note.trim() || undefined,
-              }
-            : r
-        )
+      const nextRawStore: ScheduleStore = { ...rawSchedulesRef.current };
+      const nextEffStore: ScheduleStore = { ...effectiveSchedules };
+      for (const d of reqDates) {
+        const mKey = getMonthKey(d.year, d.month);
+        const baseRawMonth =
+          nextRawStore[mKey] ||
+          generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
+        nextRawStore[mKey] = {
+          ...baseRawMonth,
+          [target.employeeId]: {
+            ...(baseRawMonth[target.employeeId] || {}),
+            [d.day]: target.leaveCode,
+          },
+        };
+
+        const baseEffMonth =
+          nextEffStore[mKey] ||
+          generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
+        nextEffStore[mKey] = {
+          ...baseEffMonth,
+          [target.employeeId]: {
+            ...(baseEffMonth[target.employeeId] || {}),
+            [d.day]: target.leaveCode,
+          },
+        };
+      }
+
+      const nextLeaveRequests: LeaveRequest[] = leaveRequests.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              dates: reqDates,
+              status: 'approved',
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: new Date().toISOString(),
+              validatorNote: note.trim() || undefined,
+            }
+          : r
       );
 
-      scheduleGasPush(true);
+      setSchedules(nextRawStore);
+      setLeaveRequests(nextLeaveRequests);
+
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: nextEffStore,
+        currentMonthSchedule: nextEffStore[monthKey] || currentMonthSchedule,
+        leaveRequests: nextLeaveRequests,
+      };
+
+      void flushGasPush().then((res) => {
+        if (!res.ok) {
+          showToast(
+            `Cuti disetujui lokal, tetapi gagal sinkron ke GAS: ${res.error || 'Periksa koneksi.'}`
+          );
+        }
+      });
+
+      const firstDate = reqDates[0];
+      const periodInfo = firstDate
+        ? `${INDONESIAN_MONTHS[firstDate.month - 1]} ${firstDate.year}`
+        : '';
       showToast(
-        `Permohonan ${target.employeeName} disetujui. ${target.dates.length} hari otomatis masuk Kalender Cuti & Sheet Jam Kerja (${target.leaveCode}).`
+        `Permohonan ${target.employeeName} disetujui. ${reqDates.length} hari otomatis masuk Kalender Cuti (${periodInfo}) & disinkronkan ke semua browser.`
       );
     },
     [
@@ -1190,7 +1524,10 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       picWaContacts,
       adminAccounts,
       holidays,
-      scheduleGasPush,
+      effectiveSchedules,
+      monthKey,
+      currentMonthSchedule,
+      flushGasPush,
       showToast,
     ]
   );
@@ -1216,21 +1553,24 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         return;
       }
 
-      setLeaveRequests((prev) =>
-        prev.map((r) =>
-          r.id === requestId
-            ? {
-                ...r,
-                status: 'rejected',
-                validatedBy: activeAdmin.displayName,
-                validatedRole: activeAdmin.roleTitle,
-                validatedAt: new Date().toISOString(),
-                validatorNote: note.trim() || 'Ditolak oleh PIC/Pimpinan',
-              }
-            : r
-        )
+      const nextLeaveRequests: LeaveRequest[] = leaveRequests.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'rejected',
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: new Date().toISOString(),
+              validatorNote: note.trim() || 'Ditolak oleh PIC/Pimpinan',
+            }
+          : r
       );
-      scheduleGasPush(true);
+      setLeaveRequests(nextLeaveRequests);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        leaveRequests: nextLeaveRequests,
+      };
+      void flushGasPush();
       showToast(`Permohonan cuti ${target.employeeName} ditolak.`);
     },
     [
@@ -1239,7 +1579,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       employees,
       picWaContacts,
       adminAccounts,
-      scheduleGasPush,
+      flushGasPush,
       showToast,
     ]
   );
@@ -1264,60 +1604,85 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         );
         return;
       }
+
+      const reqDates =
+        Array.isArray(target.dates) && target.dates.length > 0
+          ? target.dates
+          : computeRequestedLeaveDates(
+              target.startDate,
+              target.endDate,
+              holidays,
+              true
+            ).dates;
       const holidayDates = new Set(holidays.map((h) => h.date));
 
-      setSchedules((prev) => {
-        const nextStore = { ...prev };
-        for (const d of target.dates) {
-          const mKey = getMonthKey(d.year, d.month);
-          const baseMonth =
-            nextStore[mKey] ||
-            generateMonthScheduleForEmployees(
-              employees,
-              d.year,
-              d.month,
-              holidays
-            );
-          const existingEmpRow = { ...(baseMonth[target.employeeId] || {}) };
-          if (emp) {
-            const defaultRow = generateEmployeeMonthSchedule(
-              emp,
-              d.year,
-              d.month,
-              holidayDates
-            );
-            if (defaultRow[d.day]) {
-              existingEmpRow[d.day] = defaultRow[d.day];
-            } else {
-              delete existingEmpRow[d.day];
-            }
-          } else {
-            delete existingEmpRow[d.day];
-          }
-          nextStore[mKey] = {
-            ...baseMonth,
-            [target.employeeId]: existingEmpRow,
-          };
-        }
-        return nextStore;
-      });
+      const nextRawStore: ScheduleStore = { ...rawSchedulesRef.current };
+      const nextEffStore: ScheduleStore = { ...effectiveSchedules };
+      for (const d of reqDates) {
+        const mKey = getMonthKey(d.year, d.month);
+        const baseRawMonth =
+          nextRawStore[mKey] ||
+          generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
+        const nextRawRow = { ...(baseRawMonth[target.employeeId] || {}) };
 
-      setLeaveRequests((prev) =>
-        prev.map((r) =>
-          r.id === requestId
-            ? {
-                ...r,
-                status: 'rejected',
-                validatedBy: activeAdmin.displayName,
-                validatedRole: activeAdmin.roleTitle,
-                validatedAt: new Date().toISOString(),
-                validatorNote: 'Persetujuan dibatalkan oleh PIC/Admin',
-              }
-            : r
-        )
+        const baseEffMonth =
+          nextEffStore[mKey] ||
+          generateMonthScheduleForEmployees(employees, d.year, d.month, holidays);
+        const nextEffRow = { ...(baseEffMonth[target.employeeId] || {}) };
+
+        if (emp) {
+          const defaultRow = generateEmployeeMonthSchedule(
+            emp,
+            d.year,
+            d.month,
+            holidayDates
+          );
+          if (defaultRow[d.day]) {
+            nextRawRow[d.day] = defaultRow[d.day];
+            nextEffRow[d.day] = defaultRow[d.day];
+          } else {
+            delete nextRawRow[d.day];
+            delete nextEffRow[d.day];
+          }
+        } else {
+          delete nextRawRow[d.day];
+          delete nextEffRow[d.day];
+        }
+
+        nextRawStore[mKey] = {
+          ...baseRawMonth,
+          [target.employeeId]: nextRawRow,
+        };
+        nextEffStore[mKey] = {
+          ...baseEffMonth,
+          [target.employeeId]: nextEffRow,
+        };
+      }
+
+      const nextLeaveRequests: LeaveRequest[] = leaveRequests.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'rejected',
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: new Date().toISOString(),
+              validatorNote: 'Persetujuan dibatalkan oleh PIC/Admin',
+            }
+          : r
       );
 
-      scheduleGasPush(true);
+      setSchedules(nextRawStore);
+      setLeaveRequests(nextLeaveRequests);
+
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: nextEffStore,
+        currentMonthSchedule: nextEffStore[monthKey] || currentMonthSchedule,
+        leaveRequests: nextLeaveRequests,
+      };
+
+      void flushGasPush();
       showToast(
         `Persetujuan cuti ${target.employeeName} dibatalkan dan jadwal kerja dikembalikan ke pola bawaan.`
       );
@@ -1329,27 +1694,30 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       picWaContacts,
       adminAccounts,
       holidays,
-      scheduleGasPush,
+      effectiveSchedules,
+      monthKey,
+      currentMonthSchedule,
+      flushGasPush,
       showToast,
     ]
   );
 
   const handleUpdateEmployeeQuota = React.useCallback(
     (empId: string, quota: number) => {
-      if (!isAdmin) return;
+      if (!hasFullAdminMenus) return;
       setLeaveQuotas((prev) => ({ ...prev, [empId]: quota }));
       scheduleGasPush(false);
     },
-    [isAdmin, scheduleGasPush]
+    [hasFullAdminMenus, scheduleGasPush]
   );
 
   const handleUpdateLeaveSettings = React.useCallback(
     (patch: Partial<LeaveSettings>) => {
-      if (!isAdmin) return;
+      if (!hasFullAdminMenus) return;
       setLeaveSettings((prev) => ({ ...prev, ...patch }));
       scheduleGasPush(false);
     },
-    [isAdmin, scheduleGasPush]
+    [hasFullAdminMenus, scheduleGasPush]
   );
 
   const openPdfModal = React.useCallback(
@@ -1380,7 +1748,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       filteredEmployees.length > 0 ? filteredEmployees : employees;
     const csv = exportLeaveRecapToCsv(
       targetList,
-      schedules,
+      effectiveSchedules,
       currentMonthSchedule,
       filters.year,
       filters.month,
@@ -1395,7 +1763,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   }, [
     filteredEmployees,
     employees,
-    schedules,
+    effectiveSchedules,
     currentMonthSchedule,
     filters.year,
     filters.month,
@@ -1411,7 +1779,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         year: filters.year,
         month: filters.month,
         employees: filteredEmployees,
-        schedules,
+        schedules: effectiveSchedules,
         holidays,
         shiftCodes,
         leaveQuotas,
@@ -1474,7 +1842,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     handleExportLeaveCsv,
     filteredEmployees,
     employees,
-    schedules,
+    effectiveSchedules,
     holidays,
     leaveQuotas,
     leaveSettings,
@@ -1548,7 +1916,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleGetDatabasePayload = React.useCallback((): GasDatabasePayload => {
     const mergedSchedules: ScheduleStore = {
-      ...schedules,
+      ...effectiveSchedules,
       [monthKey]: currentMonthSchedule,
     };
     return {
@@ -1564,7 +1932,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     };
   }, [
     employees,
-    schedules,
+    effectiveSchedules,
     monthKey,
     currentMonthSchedule,
     leaveRequests,
@@ -1581,7 +1949,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       data: GasPullResponseData,
       meta: { spreadsheetName?: string; summary: string; version?: string }
     ) => {
-      if (!isAdmin) return;
+      if (!canManageUsers) return;
       applyRemoteGasData(data, {
         spreadsheetName: meta.spreadsheetName,
         summary: meta.summary,
@@ -1590,7 +1958,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       });
       showToast(`Sinkronisasi Pull GAS berhasil: ${meta.summary}.`);
     },
-    [isAdmin, applyRemoteGasData, showToast]
+    [canManageUsers, applyRemoteGasData, showToast]
   );
 
   const handleSaveGlobalGasConfig = React.useCallback(
@@ -1666,7 +2034,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       version: 1,
       exportedAt: new Date().toISOString(),
       employees,
-      schedules,
+      schedules: effectiveSchedules,
       shiftCodes,
       holidays,
       leaveQuotas,
@@ -1690,7 +2058,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     showToast('Backup database JSON lengkap berhasil diunduh.');
   }, [
     employees,
-    schedules,
+    effectiveSchedules,
     shiftCodes,
     holidays,
     leaveQuotas,
@@ -1767,7 +2135,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
   const handleSaveEmployee = React.useCallback(
     (emp: Employee, isNew: boolean) => {
-      if (!canEditSchedule && !canManageUsers) return;
+      if (!hasFullAdminMenus || (!canEditSchedule && !canManageUsers)) return;
       const normalized = normalizeEmployeeRecord(emp);
       setEmployees((prev) => {
         if (isNew) {
@@ -1785,17 +2153,17 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           : `Data ${normalized.nama} berhasil diperbarui.`
       );
     },
-    [canEditSchedule, canManageUsers, scheduleGasPush, showToast]
+    [hasFullAdminMenus, canEditSchedule, canManageUsers, scheduleGasPush, showToast]
   );
 
   const handleDeleteEmployee = React.useCallback(
     (empId: string) => {
-      if (!canEditSchedule && !canManageUsers) return;
+      if (!hasFullAdminMenus || (!canEditSchedule && !canManageUsers)) return;
       setEmployees((prev) => prev.filter((e) => e.id !== empId));
       scheduleGasPush(true);
       showToast('Data pegawai berhasil dihapus.');
     },
-    [canEditSchedule, canManageUsers, scheduleGasPush, showToast]
+    [hasFullAdminMenus, canEditSchedule, canManageUsers, scheduleGasPush, showToast]
   );
 
   const handleResetAllAppData = React.useCallback(() => {
@@ -1832,7 +2200,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const showFilterBar =
     activeTab !== 'settings' &&
     activeTab !== 'reports' &&
-    !(activeTab === 'leave-request' && !isAdmin);
+    !(activeTab === 'leave-request' && !canValidateLeave);
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -1853,6 +2221,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         leaveCountThisMonth={leaveCountThisMonth}
         pendingLeaveCount={pendingLeaveCount}
         isAdmin={isAdmin}
+        canAccessAdminMenus={hasFullAdminMenus}
+        canValidateLeave={canValidateLeave}
         canManageUsers={canManageUsers}
         currentAdmin={activeAdmin}
         onSecretAdminTrigger={() => setAdminLoginOpen(true)}
@@ -1866,6 +2236,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
           year={filters.year}
           month={filters.month}
           isAdmin={isAdmin}
+          canExportCsv={hasFullAdminMenus}
+          canValidateLeave={canValidateLeave}
+          isCoordinator={isCoordinator}
           onLogoutAdmin={handleLogoutAdmin}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenPdfExport={() => openPdfModal()}
@@ -1893,7 +2266,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
           <AnimatePresence mode="wait">
             <motion.div
-              key={`${activeTab}-${isAdmin ? 'admin' : 'public'}`}
+              key={`${activeTab}-${isCoordinator ? 'coord' : isAdmin ? 'admin' : 'public'}`}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
@@ -1925,6 +2298,10 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     onResetFilters={handleResetFilters}
                     onOpenImport={() => setImportModalOpen(true)}
                     readOnly={!canEditSchedule}
+                    pendingChangesCount={pendingScheduleEdits}
+                    isSaving={savingSchedule}
+                    onSaveSchedule={handleSaveScheduleChanges}
+                    onDiscardChanges={handleDiscardScheduleChanges}
                   />
                 </div>
               )}
@@ -1938,22 +2315,26 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   month={filters.month}
                   selectedFacility={filters.tempatTugas}
                   leaveSettings={leaveSettings}
+                  leaveRequests={leaveRequests}
                   onAssignLeave={handleAssignLeave}
                   onCancelLeave={handleCancelLeave}
                   onGoToSheet={() => setActiveTab('sheet')}
                   onGoToLeaveRequest={() => setActiveTab('leave-request')}
-                  readOnly={!canEditSchedule}
+                  onJumpToMonth={(y, m) =>
+                    handlePatchFilters({ year: y, month: m })
+                  }
+                  readOnly={!canEditSchedule || isCoordinator}
                 />
               )}
 
               {activeTab === 'leave-request' && (
                 <LeaveRequestView
-                  isAdmin={isAdmin}
+                  isAdmin={canValidateLeave}
                   currentAdmin={activeAdmin}
                   adminAccounts={adminAccounts}
                   allEmployees={employees}
                   facilities={facilities}
-                  schedules={schedules}
+                  schedules={effectiveSchedules}
                   currentMonthSchedule={currentMonthSchedule}
                   holidays={holidays}
                   year={filters.year}
@@ -1968,14 +2349,18 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onApproveRequest={handleApproveLeaveRequest}
                   onRejectRequest={handleRejectLeaveRequest}
                   onRevokeApproval={handleRevokeApproval}
+                  onViewInCalendar={(y, m) => {
+                    handlePatchFilters({ year: y, month: m });
+                    setActiveTab('leave-calendar');
+                  }}
                 />
               )}
 
-              {isAdmin && activeTab === 'leave-recap' && (
+              {hasFullAdminMenus && activeTab === 'leave-recap' && (
                 <LeaveRecapView
                   employees={filteredEmployees}
                   allEmployees={employees}
-                  schedules={schedules}
+                  schedules={effectiveSchedules}
                   monthSchedule={currentMonthSchedule}
                   year={filters.year}
                   month={filters.month}
@@ -1992,7 +2377,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 />
               )}
 
-              {isAdmin && activeTab === 'reports' && (
+              {hasFullAdminMenus && activeTab === 'reports' && (
                 <ReportsView
                   mode={reportMode}
                   onChangeMode={setReportMode}
@@ -2004,7 +2389,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   facilities={facilities}
                   statuses={statuses}
                   jadwalGroups={jadwalGroups}
-                  schedules={schedules}
+                  schedules={effectiveSchedules}
                   holidays={holidays}
                   shiftCodes={shiftCodes}
                   leaveQuotas={leaveQuotas}
@@ -2016,7 +2401,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 />
               )}
 
-              {isAdmin && activeTab === 'recap' && (
+              {hasFullAdminMenus && activeTab === 'recap' && (
                 <RecapView
                   employees={filteredEmployees}
                   monthSchedule={currentMonthSchedule}
@@ -2028,7 +2413,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 />
               )}
 
-              {isAdmin && activeTab === 'employees' && (
+              {hasFullAdminMenus && activeTab === 'employees' && (
                 <EmployeeDirectoryView
                   employees={filteredEmployees}
                   allFacilities={facilities}
@@ -2118,7 +2503,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         open={pdfModalOpen}
         defaultReportType={pdfReportType}
         employees={filteredEmployees.length > 0 ? filteredEmployees : employees}
-        schedules={schedules}
+        schedules={effectiveSchedules}
         monthSchedule={currentMonthSchedule}
         shiftCodes={shiftCodes}
         holidays={holidays}

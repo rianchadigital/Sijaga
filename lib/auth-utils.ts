@@ -27,7 +27,7 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Default Admin & Unit PIC accounts initialized on first load.
+ * Default Admin, Unit PIC & Schedule Coordinator accounts initialized on first load.
  * Default credentials (all changeable in Pengaturan & Database -> Akses Admin & PIC):
  *  - admin           / pkmkss2026   (Admin Utama — Kelola PIC, No. WA & Hak Akses Jadwal)
  *  - pimpinan        / pimpinan2026 (Kepala Puskesmas / Pimpinan)
@@ -37,6 +37,8 @@ export async function hashPassword(password: string): Promise<string> {
  *  - pic_pari        / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
  *  - pic_lancang     / sijaga2026   (PIC Pustu Lancang: dr. Markus)
  *  - pic_untungjawa  / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ *  - pic_tima        / sijaga2026   (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
+ *  - pic_timb        / sijaga2026   (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
  */
 export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
   const [adminHash, pimpinanHash, picHash] = await Promise.all([
@@ -91,15 +93,44 @@ export async function getDefaultAdminAccounts(): Promise<AdminAccount[]> {
     };
   });
 
-  return [...coreAdmins, ...unitPicAccounts];
+  const coordinatorAccounts: AdminAccount[] = [
+    {
+      id: 'coord-tima',
+      username: 'pic_tima',
+      displayName: 'PIC Koordinator Group TIM A',
+      roleTitle: 'PIC Koordinator Group TIM A (Edit Jadwal)',
+      passwordHash: picHash,
+      role: 'coordinator',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: false,
+      canManageUsers: false,
+      waNumber: '',
+    },
+    {
+      id: 'coord-timb',
+      username: 'pic_timb',
+      displayName: 'PIC Koordinator Group TIM B',
+      roleTitle: 'PIC Koordinator Group TIM B (Edit Jadwal)',
+      passwordHash: picHash,
+      role: 'coordinator',
+      assignedUnits: [],
+      canEditSchedule: true,
+      canValidateLeave: false,
+      canManageUsers: false,
+      waNumber: '',
+    },
+  ];
+
+  return [...coreAdmins, ...unitPicAccounts, ...coordinatorAccounts];
 }
 
 /**
  * Merges remote DB_ADMIN rows with default accounts:
- * - If remote DB_ADMIN is empty, falls back to all defaults (admin, pimpinan, 6 PICs).
- * - If remote DB_ADMIN is from a legacy 5-column sheet (no `role` field yet), appends missing default PICs.
- * - Otherwise preserves exact remote DB_ADMIN accounts (so deleted accounts stay deleted),
- *   while guaranteeing at least one superadmin account remains available.
+ * - If remote DB_ADMIN is empty, falls back to all defaults (admin, pimpinan, 6 PICs, TIM A & TIM B coordinators).
+ * - If remote DB_ADMIN is from a legacy 5-column sheet (no `role` field yet), appends missing defaults.
+ * - If remote DB_ADMIN has no coordinator accounts yet (pre-upgrade sheet), appends default TIM A & TIM B coordinators.
+ * - Otherwise preserves exact remote DB_ADMIN accounts while guaranteeing at least one superadmin account remains available.
  */
 export function mergeAdminAccountsWithDefaults(
   remote: AdminAccount[],
@@ -109,35 +140,51 @@ export function mergeAdminAccountsWithDefaults(
     return defaults;
   }
   const hasExplicitRoleSchema = remote.some(
-    (a) => a.role === 'superadmin' || a.role === 'pic'
+    (a) =>
+      a.role === 'superadmin' || a.role === 'pic' || a.role === 'coordinator'
   );
-  const normalizedRemote = remote.map(normalizeAdminAccount);
+  let merged = remote.map(normalizeAdminAccount);
 
   if (!hasExplicitRoleSchema) {
     const existingUsers = new Set(
-      normalizedRemote.map((a) => a.username.trim().toLowerCase())
+      merged.map((a) => a.username.trim().toLowerCase())
     );
     const missingDefaults = defaults.filter(
       (d) => !existingUsers.has(d.username.trim().toLowerCase())
     );
-    return [...normalizedRemote, ...missingDefaults];
+    return [...merged, ...missingDefaults];
   }
 
-  const hasSuperAdmin = normalizedRemote.some(
+  const hasCoordinator = merged.some((a) => a.role === 'coordinator');
+  if (!hasCoordinator) {
+    const existingUsers = new Set(
+      merged.map((a) => a.username.trim().toLowerCase())
+    );
+    const defaultCoordinators = defaults.filter(
+      (d) =>
+        d.role === 'coordinator' &&
+        !existingUsers.has(d.username.trim().toLowerCase())
+    );
+    if (defaultCoordinators.length > 0) {
+      merged = [...merged, ...defaultCoordinators];
+    }
+  }
+
+  const hasSuperAdmin = merged.some(
     (a) => a.role === 'superadmin' || a.canManageUsers
   );
   if (!hasSuperAdmin && defaults.length > 0) {
     const defaultAdmin = defaults[0];
     if (
-      !normalizedRemote.some(
+      !merged.some(
         (a) =>
           a.username.trim().toLowerCase() ===
           defaultAdmin.username.trim().toLowerCase()
       )
     ) {
-      return [defaultAdmin, ...normalizedRemote];
+      return [defaultAdmin, ...merged];
     }
   }
 
-  return normalizedRemote;
+  return merged;
 }

@@ -4,13 +4,16 @@ import React from 'react';
 import {
   AlertTriangle,
   CalendarCheck,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Lock,
   MessageCircle,
   RotateCcw,
+  Search,
   Send,
   X,
   XCircle,
@@ -42,6 +45,7 @@ import {
   buildLeaveRequestWhatsAppText,
   buildLeaveRequestWhatsAppUrl,
   formatWhatsAppDisplay,
+  getSijagaPortalUrl,
   resolveLeaveRequestPic,
 } from '@/lib/whatsapp-utils';
 import {
@@ -74,6 +78,7 @@ interface LeaveRequestViewProps {
   onApproveRequest: (requestId: string, note: string) => void;
   onRejectRequest: (requestId: string, note: string) => void;
   onRevokeApproval: (requestId: string) => void;
+  onViewInCalendar?: (year: number, month: number) => void;
 }
 
 function formatDateId(iso: string): string {
@@ -118,6 +123,7 @@ export default function LeaveRequestView({
   onApproveRequest,
   onRejectRequest,
   onRevokeApproval,
+  onViewInCalendar,
 }: LeaveRequestViewProps) {
   const normalizedAdmin = React.useMemo(
     () => (currentAdmin ? normalizeAdminAccount(currentAdmin) : null),
@@ -151,6 +157,31 @@ export default function LeaveRequestView({
     activeFacilityFilter || ''
   );
   const [selectedEmpId, setSelectedEmpId] = React.useState<string>('');
+  const [empSearch, setEmpSearch] = React.useState<string>('');
+  const [empDropdownOpen, setEmpDropdownOpen] = React.useState<boolean>(false);
+  const [empHighlightIdx, setEmpHighlightIdx] = React.useState<number>(0);
+  const empComboRef = React.useRef<HTMLDivElement>(null);
+
+  const subscribeNoop = React.useCallback(() => () => {}, []);
+  const appValidationUrl = React.useSyncExternalStore(
+    subscribeNoop,
+    getSijagaPortalUrl,
+    () => ''
+  );
+
+  React.useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        empComboRef.current &&
+        !empComboRef.current.contains(e.target as Node)
+      ) {
+        setEmpDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
   const [leaveCode, setLeaveCode] = React.useState<'CT' | 'IZIN'>('CT');
   const [startDate, setStartDate] = React.useState<string>(defaultIso);
   const [endDate, setEndDate] = React.useState<string>(defaultIso);
@@ -175,10 +206,26 @@ export default function LeaveRequestView({
     return allEmployees.filter((e) => e.tempatTugas === formFacility);
   }, [allEmployees, formFacility]);
 
+  const filteredEmployeeOptions = React.useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return formEmployeeOptions;
+    return formEmployeeOptions.filter((emp) => {
+      const hay = `${emp.no} ${emp.nama} ${emp.nip} ${emp.jabatan} ${emp.tempatTugas} ${emp.validasiUnitKerja || ''} ${emp.statusKepegawaian}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [formEmployeeOptions, empSearch]);
+
   const selectedEmployee = React.useMemo(
     () => allEmployees.find((e) => e.id === selectedEmpId) || null,
     [allEmployees, selectedEmpId]
   );
+
+  const handleSelectEmployeeOption = (emp: Employee) => {
+    setSelectedEmpId(emp.id);
+    setEmpSearch(emp.nama);
+    setEmpDropdownOpen(false);
+    setEmpHighlightIdx(0);
+  };
 
   const currentMonthKey = getMonthKey(year, month);
 
@@ -457,6 +504,8 @@ export default function LeaveRequestView({
               onChange={(e) => {
                 setFormFacility(e.target.value);
                 setSelectedEmpId('');
+                setEmpSearch('');
+                setEmpHighlightIdx(0);
               }}
               className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
             >
@@ -469,28 +518,161 @@ export default function LeaveRequestView({
             </select>
           </div>
 
-          {/* Employee selector */}
-          <div>
+          {/* Searchable Employee Combobox */}
+          <div ref={empComboRef} className="relative">
             <label
-              htmlFor="req-employee"
+              htmlFor="req-employee-search"
               className="block font-medium text-slate-700 mb-1"
             >
               Nama Pegawai <span className="text-red-600">*</span>
             </label>
-            <select
-              id="req-employee"
-              required
-              value={selectedEmpId}
-              onChange={(e) => setSelectedEmpId(e.target.value)}
-              className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
-            >
-              <option value="">Pilih nama pegawai...</option>
-              {formEmployeeOptions.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.no}. {emp.nama} — {getShortFacilityName(emp.tempatTugas)}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="req-employee-search"
+                type="text"
+                role="combobox"
+                aria-expanded={empDropdownOpen}
+                aria-controls="req-employee-listbox"
+                aria-autocomplete="list"
+                autoComplete="off"
+                value={empSearch}
+                onFocus={() => {
+                  setEmpDropdownOpen(true);
+                  setEmpHighlightIdx(0);
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEmpSearch(val);
+                  setEmpDropdownOpen(true);
+                  setEmpHighlightIdx(0);
+                  if (selectedEmployee && val !== selectedEmployee.nama) {
+                    setSelectedEmpId('');
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setEmpDropdownOpen(true);
+                    setEmpHighlightIdx((prev) =>
+                      filteredEmployeeOptions.length === 0
+                        ? 0
+                        : Math.min(prev + 1, filteredEmployeeOptions.length - 1)
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setEmpHighlightIdx((prev) => Math.max(0, prev - 1));
+                  } else if (e.key === 'Enter' && empDropdownOpen) {
+                    const target = filteredEmployeeOptions[empHighlightIdx];
+                    if (target) {
+                      e.preventDefault();
+                      handleSelectEmployeeOption(target);
+                    }
+                  } else if (e.key === 'Escape') {
+                    setEmpDropdownOpen(false);
+                  }
+                }}
+                placeholder="Ketik nama, NIP, atau unit pegawai..."
+                className="w-full h-9 pl-8 pr-14 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+              />
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {(empSearch || selectedEmpId) && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pilihan pegawai"
+                    onClick={() => {
+                      setSelectedEmpId('');
+                      setEmpSearch('');
+                      setEmpDropdownOpen(true);
+                      setEmpHighlightIdx(0);
+                    }}
+                    className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Buka daftar pegawai"
+                  onClick={() => setEmpDropdownOpen((v) => !v)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      empDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {empDropdownOpen && (
+              <div
+                id="req-employee-listbox"
+                role="listbox"
+                className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg overflow-hidden"
+              >
+                <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 text-[10.5px] text-slate-500 flex items-center justify-between">
+                  <span>
+                    Menampilkan {filteredEmployeeOptions.length} dari{' '}
+                    {formEmployeeOptions.length} pegawai
+                  </span>
+                  <span className="font-mono text-slate-400">↑↓ Enter</span>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                  {filteredEmployeeOptions.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-slate-500">
+                      Pegawai &ldquo;{empSearch}&rdquo; tidak ditemukan.
+                    </div>
+                  ) : (
+                    filteredEmployeeOptions.map((emp, idx) => {
+                      const isSelected = emp.id === selectedEmpId;
+                      const isHighlighted = idx === empHighlightIdx;
+                      const unitLabel = normalizeValidationUnit(
+                        emp.validasiUnitKerja,
+                        emp
+                      );
+                      return (
+                        <button
+                          key={emp.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onMouseEnter={() => setEmpHighlightIdx(idx)}
+                          onClick={() => handleSelectEmployeeOption(emp)}
+                          className={`w-full px-3 py-2 text-left transition-colors flex items-start justify-between gap-2 ${
+                            isSelected
+                              ? 'bg-teal-50 text-teal-950'
+                              : isHighlighted
+                                ? 'bg-slate-100 text-slate-900'
+                                : 'bg-white text-slate-800 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">
+                              <span className="font-mono text-slate-400 mr-1.5">
+                                {emp.no}.
+                              </span>
+                              {emp.nama}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500 truncate mt-0.5">
+                              {getShortFacilityName(emp.tempatTugas)} ·{' '}
+                              <span className="font-medium text-teal-800">
+                                {unitLabel}
+                              </span>{' '}
+                              · {emp.statusKepegawaian}
+                            </div>
+                          </div>
+                          {isSelected && (
+                            <Check className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -741,7 +923,8 @@ export default function LeaveRequestView({
               );
               const waText = buildLeaveRequestWhatsAppText(
                 lastSubmittedRequest,
-                picInfo
+                picInfo,
+                appValidationUrl
               );
               const waUrl = buildLeaveRequestWhatsAppUrl(
                 picInfo.waNumber,
@@ -925,7 +1108,11 @@ export default function LeaveRequestView({
               currentAdmin,
               reqPic.unit
             );
-            const reqWaText = buildLeaveRequestWhatsAppText(req, reqPic);
+            const reqWaText = buildLeaveRequestWhatsAppText(
+              req,
+              reqPic,
+              appValidationUrl
+            );
             const reqWaUrl = buildLeaveRequestWhatsAppUrl(
               reqPic.waNumber,
               reqWaText
@@ -1047,6 +1234,26 @@ export default function LeaveRequestView({
                         Kirim WA ke {reqPic.picName} (PIC {reqPic.unit})
                       </span>
                     </a>
+                    {req.status === 'approved' &&
+                      onViewInCalendar &&
+                      req.dates.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onViewInCalendar(
+                              req.dates[0].year,
+                              req.dates[0].month
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 transition-colors whitespace-nowrap"
+                        >
+                          <CalendarDays className="w-3.5 h-3.5 text-teal-700" />
+                          <span>
+                            Lihat di Kalender ({INDONESIAN_MONTHS[req.dates[0].month - 1]}{' '}
+                            {req.dates[0].year})
+                          </span>
+                        </button>
+                      )}
                   </div>
                 </div>
 

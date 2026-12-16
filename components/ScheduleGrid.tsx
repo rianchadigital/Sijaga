@@ -2,10 +2,13 @@
 
 import React from 'react';
 import {
+  AlertCircle,
   Brush,
   Copy,
   Eraser,
   MousePointerClick,
+  RotateCcw,
+  Save,
   Sparkles,
   Trash2,
   Upload,
@@ -41,6 +44,10 @@ interface ScheduleGridProps {
   onClearRow: (emp: Employee) => void;
   onResetFilters: () => void;
   onOpenImport: () => void;
+  pendingChangesCount?: number;
+  isSaving?: boolean;
+  onSaveSchedule?: () => Promise<void> | void;
+  onDiscardChanges?: () => void;
   readOnly?: boolean;
 }
 
@@ -241,6 +248,10 @@ export default function ScheduleGrid({
   onClearRow,
   onResetFilters,
   onOpenImport,
+  pendingChangesCount = 0,
+  isSaving = false,
+  onSaveSchedule,
+  onDiscardChanges,
   readOnly = false,
 }: ScheduleGridProps) {
   const daysInMonth = getDaysInMonth(year, month);
@@ -281,6 +292,7 @@ export default function ScheduleGrid({
   const [isMouseDown, setIsMouseDown] = React.useState(false);
   const [popover, setPopover] = React.useState<PopoverState | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const [confirmSaveOpen, setConfirmSaveOpen] = React.useState(false);
 
   React.useEffect(() => {
     const onUp = () => setIsMouseDown(false);
@@ -293,11 +305,12 @@ export default function ScheduleGrid({
       if (e.key === 'Escape') {
         setPopover(null);
         setConfirmClear(false);
+        if (!isSaving) setConfirmSaveOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isSaving]);
 
   // Calculate daily active working headcount for footer row
   const dailyHeadcount = React.useMemo(() => {
@@ -487,6 +500,40 @@ export default function ScheduleGrid({
                 </button>
               </div>
             )}
+
+            {onDiscardChanges && pendingChangesCount > 0 && (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={onDiscardChanges}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Batalkan ({pendingChangesCount})</span>
+              </button>
+            )}
+
+            {onSaveSchedule && (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setConfirmSaveOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  pendingChangesCount > 0
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                    : 'bg-teal-700 text-white hover:bg-teal-800'
+                } disabled:opacity-50`}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {isSaving
+                    ? 'Menyimpan...'
+                    : pendingChangesCount > 0
+                      ? `Simpan Jadwal (${pendingChangesCount})`
+                      : 'Simpan Jadwal'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -497,6 +544,34 @@ export default function ScheduleGrid({
           <span className="text-slate-500">
             Arahkan kursor pada sel kode untuk melihat rincian jam masuk &amp; pulang
           </span>
+        </div>
+      )}
+
+      {/* Unsaved Schedule Reminder Strip */}
+      {!readOnly && pendingChangesCount > 0 && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Terdapat <strong>{pendingChangesCount} perubahan jadwal</strong> pada{' '}
+              <strong>
+                {INDONESIAN_MONTHS[month - 1]} {year}
+              </strong>{' '}
+              yang belum disimpan ke database. Klik tombol{' '}
+              <strong>Simpan Jadwal</strong> setelah selesai mengatur absensi.
+            </span>
+          </div>
+          {onSaveSchedule && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setConfirmSaveOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Simpan Sekarang</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -763,6 +838,88 @@ export default function ScheduleGrid({
             </div>
           </div>
         </>
+      )}
+      {/* Confirm Save Schedule Popup Modal */}
+      {confirmSaveOpen && onSaveSchedule && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-save-schedule-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center shrink-0">
+                  <Save className="w-4 h-4 text-teal-700" />
+                </div>
+                <h3
+                  id="confirm-save-schedule-title"
+                  className="font-display text-sm font-semibold text-slate-900"
+                >
+                  Yakin update settingan jadwal?
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setConfirmSaveOpen(false)}
+                aria-label="Tutup konfirmasi"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                Perubahan settingan jadwal jam kerja untuk periode{' '}
+                <strong className="text-slate-900">
+                  {INDONESIAN_MONTHS[month - 1]} {year}
+                </strong>
+                {pendingChangesCount > 0 ? (
+                  <>
+                    {' '}
+                    (
+                    <strong className="text-teal-800">
+                      {pendingChangesCount} perubahan sel
+                    </strong>
+                    )
+                  </>
+                ) : null}{' '}
+                akan disimpan ke database Google Sheets dan otomatis diperbarui pada seluruh browser pegawai dalam 2 detik.
+              </p>
+              <p className="text-[11.5px] text-slate-500">
+                Pastikan seluruh kode shift sudah sesuai sebelum melanjutkan.
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setConfirmSaveOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={async () => {
+                  await onSaveSchedule();
+                  setConfirmSaveOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {isSaving ? 'Menyimpan...' : 'Ya, Update Settingan Jadwal'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

@@ -463,7 +463,7 @@ function pullAllDatabase_() {
   var jadwalRows = readTableObjects_(ss.getSheetByName(SHEET_NAMES.JADWAL));
   for (var i = 0; i < jadwalRows.length; i++) {
     var jr = jadwalRows[i];
-    var mKey = String(jr.monthKey || '').trim();
+    var mKey = formatMonthKeyCell_(jr.monthKey);
     var empId = String(jr.employeeId || '').trim();
     if (!mKey || !empId) continue;
     if (!schedules[mKey]) schedules[mKey] = {};
@@ -652,7 +652,7 @@ function pushAllDatabase_(payload) {
       var dayMap = monthObj[empId] || {};
       var empInfo = empById[empId] || {};
       var row = [
-        mKey,
+        "'" + String(mKey || ''),
         empId,
         empInfo.nama || '',
         empInfo.tempatTugas || '',
@@ -899,7 +899,24 @@ function formatIsoCell_(val) {
   if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
     return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
-  return String(val).trim();
+  return String(val).replace(/^'/, '').trim();
+}
+
+function formatMonthKeyCell_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM');
+  }
+  var s = String(val).replace(/^'/, '').trim();
+  var m = s.match(/^(\d{4})-(\d{1,2})/);
+  if (m) {
+    return m[1] + '-' + (m[2].length === 1 ? '0' + m[2] : m[2]);
+  }
+  var parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, Session.getScriptTimeZone(), 'yyyy-MM');
+  }
+  return s;
 }
 
 function jsonResponse_(obj) {
@@ -949,8 +966,9 @@ function hashPasswordGas_(password) {
 }
 
 /**
- * Mengisi user default Admin Utama, Pimpinan, dan 6 PIC Validasi Unit Kerja
- * ke sheet DB_ADMIN saat pertama kali setup (hanya jika DB_ADMIN masih kosong).
+ * Mengisi user default Admin Utama, Pimpinan, 6 PIC Validasi Unit Kerja,
+ * dan 2 PIC Koordinator Group TIM A & TIM B ke sheet DB_ADMIN saat pertama kali setup
+ * (hanya jika DB_ADMIN masih kosong).
  * Kredensial bawaan:
  *  - admin          / pkmkss2026   (Admin Utama)
  *  - pimpinan       / pimpinan2026 (Kepala Puskesmas / Pimpinan)
@@ -960,6 +978,8 @@ function hashPasswordGas_(password) {
  *  - pic_pari       / sijaga2026   (PIC Pustu Pari: dr. Rahma Qonita)
  *  - pic_lancang    / sijaga2026   (PIC Pustu Lancang: dr. Markus)
  *  - pic_untungjawa / sijaga2026   (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ *  - pic_tima       / sijaga2026   (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
+ *  - pic_timb       / sijaga2026   (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
  */
 function seedDefaultAdminAccounts_(sheet) {
   var adminHash = hashPasswordGas_('pkmkss2026');
@@ -974,6 +994,8 @@ function seedDefaultAdminAccounts_(sheet) {
     ['pic-4', 'pic_pari', 'dr. Rahma Qonita', 'PIC Pustu Pulau Pari', picHash, 'pic', '["Pustu Pari"]', true, true, false, "'"],
     ['pic-5', 'pic_lancang', 'dr. Markus', 'PIC Pustu Pulau Lancang', picHash, 'pic', '["Pustu Lancang"]', true, true, false, "'"],
     ['pic-6', 'pic_untungjawa', 'drg. Randy Oknelis', 'PIC Pustu Pulau Untung Jawa', picHash, 'pic', '["Pustu Untung Jawa"]', true, true, false, "'"],
+    ['coord-tima', 'pic_tima', 'PIC Koordinator Group TIM A', 'PIC Koordinator Group TIM A (Edit Jadwal)', picHash, 'coordinator', '[]', true, false, false, "'"],
+    ['coord-timb', 'pic_timb', 'PIC Koordinator Group TIM B', 'PIC Koordinator Group TIM B (Edit Jadwal)', picHash, 'coordinator', '[]', true, false, false, "'"],
   ];
   sheet.getRange(2, 1, defaults.length, defaults[0].length).setValues(defaults);
 }

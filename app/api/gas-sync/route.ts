@@ -47,6 +47,7 @@ async function fetchGasSafely(
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const res = await fetch(currentUrl.toString(), {
       method,
+      cache: 'no-store',
       headers:
         method === 'POST'
           ? {
@@ -212,7 +213,9 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      return NextResponse.json(parsed);
+      return NextResponse.json(parsed, {
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      });
     } finally {
       clearTimeout(timeout);
     }

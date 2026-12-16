@@ -430,21 +430,26 @@ export default function ShiftSettingsView({
     }
     const passwordHash = await hashPassword(newAdminPass);
     const isSuper = newAdminAccountRole === 'superadmin';
+    const isCoord = newAdminAccountRole === 'coordinator';
     const cleanWa = normalizeWhatsAppNumber(newAdminWa);
     onUpdateAdminAccounts([
       ...adminAccounts,
       {
-        id: `adm-${Date.now()}`,
+        id: isCoord ? `coord-${Date.now()}` : `adm-${Date.now()}`,
         username: uname,
         displayName: newAdminName.trim(),
         roleTitle:
           newAdminRole.trim() ||
-          (isSuper ? 'Admin Utama' : `PIC ${newAdminUnits.join(', ') || 'Unit'}`),
+          (isSuper
+            ? 'Admin Utama'
+            : isCoord
+              ? 'PIC Koordinator Group TIM A / TIM B (Edit Jadwal)'
+              : `PIC ${newAdminUnits.join(', ') || 'Unit'}`),
         passwordHash,
         role: newAdminAccountRole,
-        assignedUnits: isSuper ? [] : newAdminUnits,
-        canEditSchedule: isSuper ? true : newAdminCanEditSchedule,
-        canValidateLeave: isSuper ? true : newAdminCanValidateLeave,
+        assignedUnits: isSuper || isCoord ? [] : newAdminUnits,
+        canEditSchedule: isSuper || isCoord ? true : newAdminCanEditSchedule,
+        canValidateLeave: isSuper ? true : isCoord ? false : newAdminCanValidateLeave,
         canManageUsers: isSuper,
         waNumber: cleanWa,
       },
@@ -1276,7 +1281,7 @@ export default function ShiftSettingsView({
                 Manajemen Akun Pengguna, PIC &amp; Hak Akses Setting Jadwal ({adminAccounts.length})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Atur akun login Admin &amp; PIC unit, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Akun bawaan: Admin Utama{' '}
+                Atur akun login Admin, PIC unit, dan PIC Koordinator Group TIM A / TIM B, tentukan siapa saja yang boleh menyunting jadwal jam kerja, unit mana yang divalidasi, serta kata sandi masing-masing akun. Akun bawaan: Admin Utama{' '}
                 <span className="font-mono font-semibold text-slate-700">
                   admin / pkmkss2026
                 </span>
@@ -1284,7 +1289,15 @@ export default function ShiftSettingsView({
                 <span className="font-mono font-semibold text-slate-700">
                   pimpinan / pimpinan2026
                 </span>
-                , serta 6 akun PIC unit dengan sandi awal{' '}
+                , 6 akun PIC unit, serta PIC Koordinator Jadwal{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  pic_tima
+                </span>{' '}
+                &amp;{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  pic_timb
+                </span>{' '}
+                dengan sandi awal{' '}
                 <span className="font-mono font-semibold text-slate-700">
                   sijaga2026
                 </span>{' '}
@@ -1303,6 +1316,7 @@ export default function ShiftSettingsView({
                 const acc = normalizeAdminAccount(rawAcc);
                 const isSelf = currentAdmin?.id === acc.id;
                 const isSuper = acc.role === 'superadmin';
+                const isCoord = acc.role === 'coordinator';
                 return (
                   <div
                     key={acc.id}
@@ -1318,10 +1332,16 @@ export default function ShiftSettingsView({
                             className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded border ${
                               isSuper
                                 ? 'bg-teal-50 text-teal-800 border-teal-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                                : isCoord
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
                             }`}
                           >
-                            {isSuper ? 'Admin Utama' : 'PIC Unit'}
+                            {isSuper
+                              ? 'Admin Utama'
+                              : isCoord
+                                ? 'PIC Koordinator Jadwal'
+                                : 'PIC Unit'}
                           </span>
                           {isSelf && (
                             <span className="text-[11px] text-teal-700 font-medium">
@@ -1405,6 +1425,48 @@ export default function ShiftSettingsView({
 
                     {/* Permission Toggles Row */}
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-[11px] text-slate-500">Peran:</span>
+                        <select
+                          aria-label={`Peran akun ${acc.username}`}
+                          value={acc.role || 'pic'}
+                          disabled={isSelf}
+                          onChange={(e) => {
+                            const nextRole = e.target.value as AdminRole;
+                            if (nextRole === 'superadmin') {
+                              handlePatchAccount(acc.id, {
+                                role: 'superadmin',
+                                canEditSchedule: true,
+                                canValidateLeave: true,
+                                canManageUsers: true,
+                                assignedUnits: [],
+                              });
+                            } else if (nextRole === 'coordinator') {
+                              handlePatchAccount(acc.id, {
+                                role: 'coordinator',
+                                canEditSchedule: true,
+                                canValidateLeave: false,
+                                canManageUsers: false,
+                                assignedUnits: [],
+                              });
+                            } else {
+                              handlePatchAccount(acc.id, {
+                                role: 'pic',
+                                canManageUsers: false,
+                                canValidateLeave: true,
+                              });
+                            }
+                          }}
+                          className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:border-teal-700 disabled:opacity-60"
+                        >
+                          <option value="superadmin">Admin Utama</option>
+                          <option value="pic">PIC Unit Kerja</option>
+                          <option value="coordinator">
+                            PIC Koordinator Jadwal (TIM A / TIM B)
+                          </option>
+                        </select>
+                      </div>
+
                       <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -1422,40 +1484,32 @@ export default function ShiftSettingsView({
                         </span>
                       </label>
 
-                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={isSuper ? true : Boolean(acc.canValidateLeave)}
-                          disabled={isSuper}
-                          onChange={(e) =>
-                            handlePatchAccount(acc.id, {
-                              canValidateLeave: e.target.checked,
-                            })
-                          }
-                          className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
-                        />
-                        <span>Boleh Validasi Cuti</span>
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={isSuper ? true : Boolean(acc.canManageUsers)}
-                          disabled={isSelf}
-                          onChange={(e) =>
-                            handlePatchAccount(acc.id, {
-                              canManageUsers: e.target.checked,
-                              role: e.target.checked ? 'superadmin' : 'pic',
-                            })
-                          }
-                          className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
-                        />
-                        <span>Kelola PIC &amp; Pengaturan</span>
-                      </label>
+                      {!isCoord ? (
+                        <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={
+                              isSuper ? true : Boolean(acc.canValidateLeave)
+                            }
+                            disabled={isSuper}
+                            onChange={(e) =>
+                              handlePatchAccount(acc.id, {
+                                canValidateLeave: e.target.checked,
+                              })
+                            }
+                            className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                          />
+                          <span>Boleh Validasi Cuti</span>
+                        </label>
+                      ) : (
+                        <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                          Khusus edit jadwal · Menu: Sheet Jam Kerja, Kalender Cuti &amp; Permohonan Cuti
+                        </span>
+                      )}
                     </div>
 
                     {/* Validation Unit Scope Selector for PIC accounts */}
-                    {!isSuper && (
+                    {!isSuper && !isCoord && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span className="text-[11px] font-medium text-slate-500 mr-1">
                           Unit Validasi Cuti:
@@ -1568,14 +1622,31 @@ export default function ShiftSettingsView({
                   <select
                     aria-label="Level Akses Pengguna Baru"
                     value={newAdminAccountRole}
-                    onChange={(e) =>
-                      setNewAdminAccountRole(e.target.value as AdminRole)
-                    }
+                    onChange={(e) => {
+                      const roleVal = e.target.value as AdminRole;
+                      setNewAdminAccountRole(roleVal);
+                      if (roleVal === 'coordinator') {
+                        setNewAdminRole('PIC Koordinator Group TIM A / TIM B');
+                      } else if (roleVal === 'superadmin') {
+                        setNewAdminRole('Admin Utama');
+                      } else {
+                        setNewAdminRole('PIC Unit Kerja');
+                      }
+                    }}
                     className="h-8 px-2.5 bg-white border border-slate-200 rounded-lg text-xs"
                   >
                     <option value="pic">Level: PIC Unit Kerja</option>
+                    <option value="coordinator">
+                      Level: PIC Koordinator Jadwal (TIM A / TIM B)
+                    </option>
                     <option value="superadmin">Level: Admin Utama (Penuh)</option>
                   </select>
+
+                  {newAdminAccountRole === 'coordinator' && (
+                    <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
+                      Hanya dapat mengedit jadwal (menu tampil: Sheet Jam Kerja, Kalender Cuti &amp; Permohonan Cuti)
+                    </span>
+                  )}
 
                   {newAdminAccountRole === 'pic' && (
                     <>

@@ -292,7 +292,19 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
         acc.id === 'adm-1' ||
         acc.id === 'adm-2'));
 
-  const role = isLegacySuper ? 'superadmin' : acc.role || 'pic';
+  const isLegacyCoordinator =
+    acc.role === 'coordinator' ||
+    (!acc.role &&
+      (usernameLower === 'pic_tima' ||
+        usernameLower === 'pic_timb' ||
+        acc.id === 'coord-tima' ||
+        acc.id === 'coord-timb'));
+
+  const role = isLegacySuper
+    ? 'superadmin'
+    : isLegacyCoordinator
+      ? 'coordinator'
+      : acc.role || 'pic';
 
   // Infer assigned unit from username if missing on legacy PIC
   let assignedUnits = Array.isArray(acc.assignedUnits)
@@ -308,6 +320,19 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
         break;
       }
     }
+  }
+
+  if (role === 'coordinator') {
+    return {
+      ...acc,
+      role: 'coordinator',
+      assignedUnits: [],
+      canEditSchedule:
+        typeof acc.canEditSchedule === 'boolean' ? acc.canEditSchedule : true,
+      canValidateLeave: false,
+      canManageUsers: false,
+      waNumber: (acc.waNumber || '').trim(),
+    };
   }
 
   return {
@@ -326,6 +351,40 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
   };
 }
 
+export function isCoordinatorRole(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  return normalizeAdminAccount(acc).role === 'coordinator';
+}
+
+/**
+ * Returns default schedule group filter ('TIM A' or 'TIM B') for coordinator accounts
+ * when logging in, if clearly scoped to TIM A or TIM B.
+ */
+export function getCoordinatorDefaultJadwalGroup(
+  acc: AdminAccount | null
+): string {
+  if (!acc) return '';
+  const norm = normalizeAdminAccount(acc);
+  if (norm.role !== 'coordinator') return '';
+  const u = (norm.username || '').trim().toLowerCase();
+  const text = `${norm.displayName || ''} ${norm.roleTitle || ''}`.toUpperCase();
+  const mentionsA = u === 'pic_tima' || /\bTIM\s*A\b/.test(text);
+  const mentionsB = u === 'pic_timb' || /\bTIM\s*B\b/.test(text);
+  if (mentionsA && !mentionsB) return 'TIM A';
+  if (mentionsB && !mentionsA) return 'TIM B';
+  return '';
+}
+
+/**
+ * Only Superadmin and Unit PICs see extended admin menus (Rekap Cuti, Laporan, Rekapitulasi, Data Pegawai).
+ * Coordinator accounts only see Sheet Jam Kerja, Kalender Cuti, and Permohonan Cuti.
+ */
+export function canAccountAccessAdminMenus(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  return norm.role === 'superadmin' || norm.role === 'pic';
+}
+
 export function canAccountEditSchedule(acc: AdminAccount | null): boolean {
   if (!acc) return false;
   const norm = normalizeAdminAccount(acc);
@@ -337,7 +396,16 @@ export function canAccountManageUsers(acc: AdminAccount | null): boolean {
   if (!acc) return false;
   const norm = normalizeAdminAccount(acc);
   if (norm.role === 'superadmin') return true;
+  if (norm.role === 'coordinator') return false;
   return Boolean(norm.canManageUsers);
+}
+
+export function canAccountValidateAnyLeave(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  if (norm.role === 'coordinator') return false;
+  if (norm.role === 'superadmin') return true;
+  return Boolean(norm.canValidateLeave);
 }
 
 export function canAccountValidateUnit(
@@ -346,6 +414,7 @@ export function canAccountValidateUnit(
 ): boolean {
   if (!acc) return false;
   const norm = normalizeAdminAccount(acc);
+  if (norm.role === 'coordinator') return false;
   if (!norm.canValidateLeave) return false;
   if (norm.role === 'superadmin') return true;
   if (!norm.assignedUnits || norm.assignedUnits.length === 0) return true;

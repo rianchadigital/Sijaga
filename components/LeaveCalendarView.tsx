@@ -11,6 +11,7 @@ import {
 import {
   Employee,
   HolidayItem,
+  LeaveRequest,
   LeaveSettings,
   MonthSchedule,
 } from '@/lib/types';
@@ -31,10 +32,12 @@ interface LeaveCalendarViewProps {
   month: number;
   selectedFacility: string;
   leaveSettings: LeaveSettings;
+  leaveRequests?: LeaveRequest[];
   onAssignLeave: (employeeId: string, day: number) => void;
   onCancelLeave: (emp: Employee, day: number) => void;
   onGoToSheet: () => void;
   onGoToLeaveRequest?: () => void;
+  onJumpToMonth?: (year: number, month: number) => void;
   readOnly?: boolean;
 }
 
@@ -66,10 +69,12 @@ export default function LeaveCalendarView({
   month,
   selectedFacility,
   leaveSettings,
+  leaveRequests = [],
   onAssignLeave,
   onCancelLeave,
   onGoToSheet,
   onGoToLeaveRequest,
+  onJumpToMonth,
   readOnly = false,
 }: LeaveCalendarViewProps) {
   const daysInMonth = getDaysInMonth(year, month);
@@ -93,20 +98,22 @@ export default function LeaveCalendarView({
     return map;
   }, [holidays, year, month, daysInMonth]);
 
-  // Build day -> list of employees on leave (CT) automatically from currentMonthSchedule
+  // Build day -> list of employees on leave (CT or IZIN) automatically from currentMonthSchedule
   const { leavesByDay, totalLeaveDays, uniqueLeaveEmployees, peakDay, peakCount } =
     React.useMemo(() => {
-      const byDay = new Map<number, Employee[]>();
+      const byDay = new Map<number, { emp: Employee; code: string }[]>();
       const uniqueIds = new Set<string>();
       let total = 0;
       let bestDay: number | null = null;
       let bestCount = 0;
 
       for (let d = 1; d <= daysInMonth; d++) {
-        const list: Employee[] = [];
+        const list: { emp: Employee; code: string }[] = [];
         for (const emp of employees) {
-          if (isLeaveCode(monthSchedule[emp.id]?.[d])) {
-            list.push(emp);
+          const rawCode = monthSchedule[emp.id]?.[d];
+          const upper = rawCode ? rawCode.trim().toUpperCase() : '';
+          if (isLeaveCode(rawCode) || upper === 'IZIN') {
+            list.push({ emp, code: upper === 'IZIN' ? 'IZIN' : 'CT' });
             uniqueIds.add(emp.id);
             total++;
           }
@@ -127,6 +134,36 @@ export default function LeaveCalendarView({
       };
     }, [employees, monthSchedule, daysInMonth]);
 
+  // Approved leave months summary so user can jump directly to any month with validated leave
+  const approvedMonths = React.useMemo(() => {
+    const counts = new Map<string, { year: number; month: number; count: number }>();
+    for (const req of leaveRequests) {
+      if (req.status !== 'approved') continue;
+      const seenForReq = new Set<string>();
+      if (Array.isArray(req.dates) && req.dates.length > 0) {
+        for (const d of req.dates) {
+          const key = `${d.year}-${String(d.month).padStart(2, '0')}`;
+          if (seenForReq.has(key)) continue;
+          seenForReq.add(key);
+          const cur = counts.get(key) || { year: d.year, month: d.month, count: 0 };
+          cur.count++;
+          counts.set(key, cur);
+        }
+      } else if (req.startDate) {
+        const [y, m] = req.startDate.split('-').map(Number);
+        if (y && m) {
+          const key = `${y}-${String(m).padStart(2, '0')}`;
+          const cur = counts.get(key) || { year: y, month: m, count: 0 };
+          cur.count++;
+          counts.set(key, cur);
+        }
+      }
+    }
+    return Array.from(counts.values()).sort(
+      (a, b) => a.year - b.year || a.month - b.month
+    );
+  }, [leaveRequests]);
+
   const maxConcurrentAllowed = Math.max(
     1,
     Math.floor((employees.length * leaveSettings.maxConcurrentPct) / 100)
@@ -146,7 +183,7 @@ export default function LeaveCalendarView({
     [leavesByDay, safeSelectedDay]
   );
   const selectedDayLeaveIds = React.useMemo(
-    () => new Set(selectedDayLeaves.map((e) => e.id)),
+    () => new Set(selectedDayLeaves.map((item) => item.emp.id)),
     [selectedDayLeaves]
   );
   const availableForQuickLeave = React.useMemo(
@@ -258,6 +295,32 @@ export default function LeaveCalendarView({
             </button>
           </div>
 
+          {/* Quick-jump bar when approved leaves exist in other months */}
+          {onJumpToMonth && approvedMonths.length > 0 && (
+            <div className="px-5 py-2.5 bg-teal-50/70 border-b border-teal-100 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium text-teal-900">
+                Cuti/Izin Tervalidasi:
+              </span>
+              {approvedMonths.map((item) => {
+                const isCurrent = item.year === year && item.month === month;
+                return (
+                  <button
+                    key={`${item.year}-${item.month}`}
+                    type="button"
+                    onClick={() => onJumpToMonth(item.year, item.month)}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                      isCurrent
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-100'
+                    }`}
+                  >
+                    {INDONESIAN_MONTHS[item.month - 1]} {item.year} ({item.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* 7-Column Weekday Header */}
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold">
             {INDONESIAN_DAY_SHORT.map((dayName, idx) => (
@@ -340,13 +403,15 @@ export default function LeaveCalendarView({
                   {/* Employee Leave Entries */}
                   {leaveList.length > 0 && (
                     <div className="w-full space-y-1 mt-0.5">
-                      {leaveList.slice(0, 3).map((emp) => (
+                      {leaveList.slice(0, 3).map(({ emp, code }) => (
                         <div
                           key={emp.id}
-                          title={`${emp.nama} — ${emp.tempatTugas}`}
-                          className="w-full px-1.5 py-0.5 rounded bg-pink-600 text-white text-[10px] font-medium truncate leading-tight"
+                          title={`${emp.nama} (${code}) — ${emp.tempatTugas}`}
+                          className={`w-full px-1.5 py-0.5 rounded text-white text-[10px] font-medium truncate leading-tight ${
+                            code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
+                          }`}
                         >
-                          {shortenName(emp.nama)}
+                          {code === 'IZIN' ? `[I] ${shortenName(emp.nama)}` : shortenName(emp.nama)}
                         </div>
                       ))}
                       {leaveList.length > 3 && (
@@ -441,14 +506,23 @@ export default function LeaveCalendarView({
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-[300px] overflow-y-auto">
-                  {selectedDayLeaves.map((emp) => (
+                  {selectedDayLeaves.map(({ emp, code }) => (
                     <li
                       key={emp.id}
                       className="px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-900 truncate">
-                          {emp.nama}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-white shrink-0 ${
+                              code === 'IZIN' ? 'bg-orange-500' : 'bg-pink-600'
+                            }`}
+                          >
+                            {code}
+                          </span>
+                          <span className="text-xs font-medium text-slate-900 truncate">
+                            {emp.nama}
+                          </span>
                         </div>
                         <div className="text-[11px] text-slate-500 truncate mt-0.5">
                           {getShortFacilityName(emp.tempatTugas)} · {emp.jadwalJamKerja} ·{' '}
@@ -459,7 +533,7 @@ export default function LeaveCalendarView({
                         <button
                           type="button"
                           onClick={() => onCancelLeave(emp, safeSelectedDay)}
-                          title={`Batalkan cuti ${emp.nama} tanggal ${safeSelectedDay}`}
+                          title={`Batalkan ${code} ${emp.nama} tanggal ${safeSelectedDay}`}
                           className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded shrink-0 transition-colors"
                         >
                           <X className="w-3.5 h-3.5" />

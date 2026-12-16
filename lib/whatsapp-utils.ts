@@ -89,13 +89,24 @@ function formatIsoDateId(iso: string): string {
 }
 
 /**
+ * Builds the direct SIJAGA web application link (with admin/PIC portal prompt)
+ * for WhatsApp notifications.
+ */
+export function getSijagaPortalUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  return `${window.location.origin}${cleanPath}/?portal=admin`;
+}
+
+/**
  * Builds a structured Indonesian WhatsApp notification message for a leave request
  * addressed to the authoritative Validation Unit PIC (UKM, UKP, ADMEN, Pustu Pari,
- * Pustu Lancang, or Pustu Untung Jawa).
+ * Pustu Lancang, or Pustu Untung Jawa), including a clickable link to SIJAGA.
  */
 export function buildLeaveRequestWhatsAppText(
   req: LeaveRequest,
-  picInfo: { unit: string; picName: string }
+  picInfo: { unit: string; picName: string },
+  appUrl?: string
 ): string {
   const picGreeting = `${picInfo.picName} (PIC ${picInfo.unit})`;
 
@@ -136,9 +147,18 @@ export function buildLeaveRequestWhatsAppText(
     lines.push(`• *No. HP Pegawai* : ${req.contactPhone.trim()}`);
   }
 
+  const resolvedLink = (appUrl || '').trim();
+  if (resolvedLink) {
+    lines.push(
+      '',
+      '*Link Validasi Aplikasi SIJAGA* :',
+      resolvedLink
+    );
+  }
+
   lines.push(
     '',
-    'Mohon berkenan untuk meninjau dan memvalidasi permohonan ini pada sistem SIJAGA. Terima kasih.'
+    'Mohon berkenan untuk meninjau dan memvalidasi permohonan ini melalui link aplikasi SIJAGA di atas. Terima kasih.'
   );
 
   return lines.join('\n');

@@ -80,7 +80,7 @@ export default function AdminLoginModal({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <p className="text-slate-500 leading-relaxed">
-            Masuk sebagai Admin, PIC Kepegawaian, atau Pimpinan untuk memvalidasi cuti, menyunting jadwal, dan mengelola database spreadsheet.
+            Masuk sebagai Admin, PIC Unit, PIC Koordinator Group TIM A / TIM B, atau Pimpinan sesuai hak akses masing-masing.
           </p>
 
           <div>

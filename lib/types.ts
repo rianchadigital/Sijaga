@@ -123,7 +123,7 @@ export interface LeaveRequest {
   validatorNote?: string;
 }
 
-export type AdminRole = 'superadmin' | 'pic';
+export type AdminRole = 'superadmin' | 'pic' | 'coordinator';
 
 export interface AdminAccount {
   id: string;

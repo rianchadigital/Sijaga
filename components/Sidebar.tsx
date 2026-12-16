@@ -21,6 +21,7 @@ import {
 } from '@/lib/schedule-defaults';
 import {
   canAccountEditSchedule,
+  isCoordinatorRole,
   normalizeJadwalGroup,
 } from '@/lib/validation-units';
 
@@ -35,6 +36,8 @@ interface SidebarProps {
   leaveCountThisMonth: number;
   pendingLeaveCount: number;
   isAdmin: boolean;
+  canAccessAdminMenus: boolean;
+  canValidateLeave: boolean;
   canManageUsers: boolean;
   currentAdmin: AdminAccount | null;
   onSecretAdminTrigger: () => void;
@@ -104,6 +107,8 @@ export default function Sidebar({
   leaveCountThisMonth,
   pendingLeaveCount,
   isAdmin,
+  canAccessAdminMenus,
+  canValidateLeave,
   canManageUsers,
   currentAdmin,
   onSecretAdminTrigger,
@@ -117,10 +122,10 @@ export default function Sidebar({
     () =>
       NAV_ITEMS.filter((item) => {
         if (item.managerOnly && !canManageUsers) return false;
-        if (item.adminOnly && !isAdmin) return false;
+        if (item.adminOnly && !canAccessAdminMenus) return false;
         return true;
       }),
-    [isAdmin, canManageUsers]
+    [canAccessAdminMenus, canManageUsers]
   );
 
   const facilityCounts = React.useMemo(() => {
@@ -197,7 +202,7 @@ export default function Sidebar({
           const Icon = item.icon;
           const isActive = activeTab === item.id;
           const displayLabel =
-            isAdmin && item.adminLabel ? item.adminLabel : item.label;
+            canValidateLeave && item.adminLabel ? item.adminLabel : item.label;
           return (
             <button
               key={item.id}
@@ -228,7 +233,7 @@ export default function Sidebar({
                 </span>
               )}
               {item.id === 'leave-request' &&
-                isAdmin &&
+                canValidateLeave &&
                 pendingLeaveCount > 0 && (
                   <span
                     className={`font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
@@ -358,9 +363,11 @@ export default function Sidebar({
               {currentAdmin.roleTitle}
             </div>
             <div className="text-[10px] text-slate-400 truncate mt-0.5">
-              {canAccountEditSchedule(currentAdmin)
-                ? 'Akses: Setting Jadwal & Validasi'
-                : 'Akses: Validasi Cuti (Jadwal Lihat Saja)'}
+              {isCoordinatorRole(currentAdmin)
+                ? 'Akses: Edit Jadwal Saja'
+                : canAccountEditSchedule(currentAdmin)
+                  ? 'Akses: Setting Jadwal & Validasi'
+                  : 'Akses: Validasi Cuti (Jadwal Lihat Saja)'}
             </div>
           </div>
         )}

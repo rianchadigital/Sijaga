@@ -149,8 +149,9 @@ export async function callGasEndpoint(
 
   // Attempt 1: Next.js Server API Proxy
   try {
-    const proxyRes = await fetch('/api/gas-sync', {
+    const proxyRes = await fetch(`/api/gas-sync?t=${Date.now()}`, {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         webAppUrl: cleanUrl,
@@ -189,6 +190,7 @@ export async function callGasEndpoint(
 
   const directRes = await fetch(cleanUrl, {
     method: 'POST',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
     },
