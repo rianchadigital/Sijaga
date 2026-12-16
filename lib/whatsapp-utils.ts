@@ -187,7 +187,7 @@ export function buildLeaveRequestWhatsAppUrl(
   return `https://wa.me/?text=${encoded}`;
 }
 
-export const ADMIN_LAPOR_WA_NUMBER = '08568282297';
+export const ADMIN_LAPOR_WA_NUMBER = '085781266277';
 
 export function getSijagaLaporPortalUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -243,6 +243,8 @@ export function buildFieldReportWhatsAppText(
     : 'Tidak tersedia';
 
   const lines = [
+    '\\asisten-kepegawaian',
+    '',
     '*LAPORAN PEGAWAI — SIJAGA*',
     'PKM Kepulauan Seribu Selatan',
     '',
