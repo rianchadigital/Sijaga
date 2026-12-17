@@ -6,6 +6,7 @@ import {
   ArrowRight,
   CalendarPlus,
   CheckCircle2,
+  Printer,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +42,7 @@ interface LeaveCalendarViewProps {
   onGoToSheet: () => void;
   onGoToLeaveRequest?: () => void;
   onJumpToMonth?: (year: number, month: number) => void;
+  onOpenPdfMonthlyLeave?: () => void;
   readOnly?: boolean;
 }
 
@@ -110,6 +112,7 @@ export default function LeaveCalendarView({
   onGoToSheet,
   onGoToLeaveRequest,
   onJumpToMonth,
+  onOpenPdfMonthlyLeave,
   readOnly = false,
 }: LeaveCalendarViewProps) {
   const daysInMonth = getDaysInMonth(year, month);
@@ -399,7 +402,7 @@ export default function LeaveCalendarView({
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {onJumpToMonth && !isCurrentMonth && (
                 <button
                   type="button"
@@ -410,6 +413,16 @@ export default function LeaveCalendarView({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   <span>Bulan Ini</span>
+                </button>
+              )}
+              {onOpenPdfMonthlyLeave && (
+                <button
+                  type="button"
+                  onClick={onOpenPdfMonthlyLeave}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak PDF Cuti</span>
                 </button>
               )}
               <button

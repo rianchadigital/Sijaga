@@ -42,6 +42,7 @@ interface LeaveRecapViewProps {
   onSelectFacilityFilter: (facility: string) => void;
   onExportLeaveCsv: () => void;
   onOpenPdfLeaveRecap: () => void;
+  onOpenPdfMonthlyLeaveTakers?: () => void;
 }
 
 type EmployeeRecapFilter = 'all' | 'month-leave' | 'year-leave' | 'low-quota';
@@ -62,6 +63,7 @@ export default function LeaveRecapView({
   onSelectFacilityFilter,
   onExportLeaveCsv,
   onOpenPdfLeaveRecap,
+  onOpenPdfMonthlyLeaveTakers,
 }: LeaveRecapViewProps) {
   const [subFilter, setSubFilter] = React.useState<EmployeeRecapFilter>('all');
   const monthName = INDONESIAN_MONTHS[month - 1];
@@ -290,11 +292,11 @@ export default function LeaveRecapView({
             </button>
             <button
               type="button"
-              onClick={onOpenPdfLeaveRecap}
+              onClick={onOpenPdfMonthlyLeaveTakers || onOpenPdfLeaveRecap}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-xl hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Cetak PDF</span>
+              <span>Cetak PDF Cuti {shortMonth}</span>
             </button>
           </div>
         </div>

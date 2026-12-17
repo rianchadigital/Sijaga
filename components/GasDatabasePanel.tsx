@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FileJson,
+  FolderSync,
   Globe,
   Play,
   RefreshCw,
@@ -78,7 +79,14 @@ interface GasDatabasePanelProps {
   onToast: (msg: string) => void;
 }
 
-type GasActionState = null | 'save' | 'ping' | 'setup' | 'push' | 'pull';
+type GasActionState =
+  | null
+  | 'save'
+  | 'ping'
+  | 'setup'
+  | 'push'
+  | 'pull'
+  | 'drive';
 
 export default function GasDatabasePanel({
   spreadsheetDb,
@@ -196,7 +204,13 @@ export default function GasDatabasePanel({
   };
 
   const invokeGas = async (
-    action: 'ping' | 'setup' | 'pullAll' | 'pushAll',
+    action:
+      | 'ping'
+      | 'setup'
+      | 'pullAll'
+      | 'pushAll'
+      | 'syncPhotosToDrive'
+      | 'testDrive',
     payload?: unknown
   ) => {
     const targetUrl = effectiveGasUrl.trim();
@@ -383,6 +397,53 @@ export default function GasDatabasePanel({
     } catch (err) {
       setStatusError(
         err instanceof Error ? err.message : 'Gagal menarik data dari GAS.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSyncPhotosToDrive = async () => {
+    setBusyAction('drive');
+    setStatusError(null);
+    setStatusInfo(null);
+    try {
+      const payload = onGetDatabasePayload();
+      const data = await invokeGas('syncPhotosToDrive', {
+        fieldReports: payload.fieldReports,
+      });
+      if (!data) return;
+
+      const uploaded = Number(data.uploadedCount || 0);
+      const already = Number(data.alreadySyncedCount || 0);
+      const failed = Number(data.failedCount || 0);
+      const driveErr =
+        typeof data.driveError === 'string' ? data.driveError : '';
+      const folderName =
+        typeof data.folderName === 'string' ? data.folderName : 'Folder Drive';
+
+      if (typeof data.version === 'string' && data.version) {
+        onRecordGasVersion(data.version);
+      }
+
+      if (driveErr) {
+        setStatusError(
+          `Sinkronisasi foto ke Google Drive (${folderName}) terkendala: ${driveErr}. Pastikan Anda sudah menyalin Code.gs terbaru, menjalankan fungsi authorizeDriveFolder() di Apps Script untuk menyetujui izin Google Drive, lalu Deploy Versi Baru.`
+        );
+      } else {
+        setStatusInfo({
+          title: `Sinkronisasi Foto Google Drive Berhasil (${folderName})`,
+          detail: `${uploaded} foto baru berhasil disimpan ke Google Drive (13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp), ${already} foto sudah tersimpan sebelumnya${failed > 0 ? `, ${failed} gagal` : ''}.`,
+        });
+        onToast(
+          `Foto Lapor tersinkron ke Google Drive: ${uploaded} baru diunggah, ${already} sudah ada.`
+        );
+      }
+    } catch (err) {
+      setStatusError(
+        err instanceof Error
+          ? `${err.message} — Pastikan Code.gs terbaru sudah disalin ke Apps Script, jalankan fungsi authorizeDriveFolder(), lalu Deploy Versi Baru.`
+          : 'Gagal menyinkronkan foto ke Google Drive.'
       );
     } finally {
       setBusyAction(null);
@@ -602,6 +663,22 @@ export default function GasDatabasePanel({
               {busyAction === 'pull'
                 ? 'Menarik dari Sheets...'
                 : 'Tarik Data Terbaru (Pull)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busyAction !== null || !effectiveGasUrl.trim()}
+            onClick={handleSyncPhotosToDrive}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 disabled:opacity-40 whitespace-nowrap"
+          >
+            <FolderSync
+              className={`w-3.5 h-3.5 ${busyAction === 'drive' ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {busyAction === 'drive'
+                ? 'Mengunggah Foto ke Drive...'
+                : 'Uji & Sinkron Foto ke Drive'}
             </span>
           </button>
         </div>

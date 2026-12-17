@@ -58,10 +58,13 @@ import {
   canAccountEditSchedule,
   canAccountManageUsers,
   canAccountValidateAnyLeave,
+  canAccountValidateFieldReports,
   canAccountValidateUnit,
+  canAccountViewFieldReportPhotos,
   getCoordinatorDefaultJadwalGroup,
   getDefaultPicWaContacts,
   isCoordinatorRole,
+  isRestrictedPustuPic,
   mergePicWaContactsWithDefaults,
   normalizeAdminAccount,
   normalizeEmployeeRecord,
@@ -93,7 +96,7 @@ import {
 import ImportModal from './ImportModal';
 import PdfExportModal from './PdfExportModal';
 import AdminLoginModal from './AdminLoginModal';
-import { PdfReportType } from '@/lib/pdf-export';
+import { PdfDeliveryMode, PdfReportType } from '@/lib/pdf-export';
 
 const DEFAULT_SPREADSHEET_DB: SpreadsheetDbConfig = {
   sheetUrl: '',
@@ -187,6 +190,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   );
   const [pendingScheduleEdits, setPendingScheduleEdits] = React.useState(0);
   const [savingSchedule, setSavingSchedule] = React.useState(false);
+  const [syncingDrivePhotos, setSyncingDrivePhotos] = React.useState(false);
   const [persistedMonthKeys, setPersistedMonthKeys] = React.useState<string[]>(
     []
   );
@@ -201,6 +205,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const isCoordinator = isCoordinatorRole(activeAdmin);
   const hasFullAdminMenus = canAccountAccessAdminMenus(activeAdmin);
   const canValidateLeave = canAccountValidateAnyLeave(activeAdmin);
+  const canValidateFieldReports = canAccountValidateFieldReports(activeAdmin);
+  const canViewFieldReportPhotos = canAccountViewFieldReportPhotos(activeAdmin);
+  const isPustuPicRestricted = isRestrictedPustuPic(activeAdmin);
   const canEditSchedule = canAccountEditSchedule(activeAdmin);
   const canManageUsers = canAccountManageUsers(activeAdmin);
   const activeTab: ActiveTab =
@@ -2016,6 +2023,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
               typeof res.photoDriveFileId === 'string'
                 ? res.photoDriveFileId
                 : '';
+            const driveError =
+              typeof res.driveError === 'string' ? res.driveError : '';
             const enrichedReport: FieldReport =
               driveUrl || driveFileId
                 ? {
@@ -2035,6 +2044,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                 };
                 return next;
               });
+              showToast(
+                `Laporan & foto ${payload.employeeName} berhasil tersimpan ke Google Drive.`
+              );
+            } else if (driveError) {
+              showToast(
+                `Laporan tersimpan, tetapi foto belum masuk Google Drive: ${driveError}. Jalankan authorizeDriveFolder() di Apps Script lalu Deploy versi baru.`
+              );
             }
             void callLocalServerDb('submitFieldReport', enrichedReport);
           })
@@ -2068,10 +2084,112 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [spreadsheetDb.gasWebAppUrl, spreadsheetDb.gasApiToken, showToast]
   );
 
+  // One-click sync of existing Lapor photos to Google Drive folder 13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp
+  const handleSyncFieldReportPhotosToDrive = React.useCallback(async () => {
+    if (!canValidateFieldReports) return;
+    const webAppUrl = (spreadsheetDb.gasWebAppUrl || '').trim();
+    if (!webAppUrl) {
+      showToast(
+        'Hubungkan URL Web App Google Apps Script terlebih dahulu di Pengaturan.'
+      );
+      return;
+    }
+    setSyncingDrivePhotos(true);
+    try {
+      const res = await callGasEndpoint({
+        webAppUrl,
+        token: (spreadsheetDb.gasApiToken || '').trim(),
+        action: 'syncPhotosToDrive',
+        payload: { fieldReports: latestStateRef.current.fieldReports },
+      });
+      if (!res.ok) {
+        const errMsg =
+          typeof res.error === 'string' && res.error
+            ? res.error
+            : 'Gagal mengunggah foto ke Google Drive. Jalankan authorizeDriveFolder() di Apps Script lalu Deploy ulang.';
+        showToast(errMsg);
+        return;
+      }
+      const updatedItems = Array.isArray(res.updated)
+        ? (res.updated as {
+            id: string;
+            photoDriveUrl?: string;
+            photoDriveFileId?: string;
+          }[])
+        : [];
+      if (updatedItems.length > 0) {
+        const map = new Map(updatedItems.map((u) => [u.id, u]));
+        const nextReports = latestStateRef.current.fieldReports.map((r) => {
+          const hit = map.get(r.id);
+          if (!hit) return r;
+          return {
+            ...r,
+            photoDriveUrl: hit.photoDriveUrl || r.photoDriveUrl,
+            photoDriveFileId: hit.photoDriveFileId || r.photoDriveFileId,
+          };
+        });
+        setFieldReports(nextReports);
+        latestStateRef.current = {
+          ...latestStateRef.current,
+          fieldReports: nextReports,
+        };
+        const snap = latestStateRef.current;
+        void callLocalServerDb('pushAll', {
+          employees: snap.employees,
+          schedules: snap.schedules,
+          leaveRequests: snap.leaveRequests,
+          fieldReports: nextReports,
+          shiftCodes: snap.shiftCodes,
+          holidays: snap.holidays,
+          leaveQuotas: snap.leaveQuotas,
+          leaveSettings: snap.leaveSettings,
+          picWaContacts: snap.picWaContacts,
+          adminAccounts: snap.adminAccounts,
+        });
+      }
+      const uploadedCount =
+        typeof res.uploadedCount === 'number'
+          ? res.uploadedCount
+          : updatedItems.length;
+      const alreadySyncedCount =
+        typeof res.alreadySyncedCount === 'number' ? res.alreadySyncedCount : 0;
+      const failedCount =
+        typeof res.failedCount === 'number' ? res.failedCount : 0;
+      const driveError =
+        typeof res.driveError === 'string' ? res.driveError : '';
+      if (failedCount > 0 || driveError) {
+        showToast(
+          `Drive: ${uploadedCount} foto terunggah, ${failedCount} gagal (${driveError || 'periksa otorisasi Drive'}).`
+        );
+      } else if (uploadedCount > 0) {
+        showToast(
+          `${uploadedCount} foto Lapor berhasil disimpan ke Google Drive (${alreadySyncedCount} sudah tersinkron).`
+        );
+      } else {
+        showToast(
+          `Folder Google Drive aktif — seluruh foto (${alreadySyncedCount}) sudah tersinkron.`
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menghubungkan ke Google Drive.'
+      );
+    } finally {
+      setSyncingDrivePhotos(false);
+    }
+  }, [
+    canValidateFieldReports,
+    spreadsheetDb.gasWebAppUrl,
+    spreadsheetDb.gasApiToken,
+    showToast,
+  ]);
+
   // Admin / PIC Approves Field Report -> Auto-updates employee schedule cell to DLAW / DLAK / DLP / SAKIT
   const handleApproveFieldReport = React.useCallback(
     (reportId: string, note?: string) => {
-      if (!activeAdmin || !canValidateLeave) return;
+      if (!activeAdmin || !canValidateFieldReports) return;
       const target = fieldReports.find((r) => r.id === reportId);
       if (!target) return;
 
@@ -2155,7 +2273,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     },
     [
       activeAdmin,
-      canValidateLeave,
+      canValidateFieldReports,
       fieldReports,
       effectiveSchedules,
       employees,
@@ -2170,7 +2288,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   // Admin / PIC Rejects Field Report
   const handleRejectFieldReport = React.useCallback(
     (reportId: string, note?: string) => {
-      if (!activeAdmin || !canValidateLeave) return;
+      if (!activeAdmin || !canValidateFieldReports) return;
       const target = fieldReports.find((r) => r.id === reportId);
       if (!target) return;
 
@@ -2196,13 +2314,13 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         `Laporan ${target.reportType} (${target.employeeName}) ditolak.`
       );
     },
-    [activeAdmin, canValidateLeave, fieldReports, flushGasPush, showToast]
+    [activeAdmin, canValidateFieldReports, fieldReports, flushGasPush, showToast]
   );
 
   // Admin / PIC Revokes Approved Field Report -> Restores previous schedule code
   const handleRevokeFieldReportApproval = React.useCallback(
     (reportId: string) => {
-      if (!activeAdmin || !canValidateLeave) return;
+      if (!activeAdmin || !canValidateFieldReports) return;
       const target = fieldReports.find((r) => r.id === reportId);
       if (!target) return;
 
@@ -2283,7 +2401,7 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     },
     [
       activeAdmin,
-      canValidateLeave,
+      canValidateFieldReports,
       fieldReports,
       effectiveSchedules,
       employees,
@@ -2316,24 +2434,31 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const openPdfModal = React.useCallback(
     (type?: PdfReportType) => {
       if (type) {
-        setPdfReportType(type);
+        if (type === 'field-report-recap' && !canValidateFieldReports) {
+          setPdfReportType('leave-monthly-takers');
+        } else {
+          setPdfReportType(type);
+        }
       } else if (activeTab === 'reports') {
         setPdfReportType(
           reportMode === 'annual' ? 'annual-report' : 'monthly-report'
         );
       } else if (activeTab === 'recap') {
         setPdfReportType('recap');
+      } else if (activeTab === 'field-report' && canValidateFieldReports) {
+        setPdfReportType('field-report-recap');
       } else if (
         activeTab === 'leave-recap' ||
-        activeTab === 'leave-calendar'
+        activeTab === 'leave-calendar' ||
+        activeTab === 'leave-request'
       ) {
-        setPdfReportType('leave-recap');
+        setPdfReportType('leave-monthly-takers');
       } else {
         setPdfReportType('schedule');
       }
       setPdfModalOpen(true);
     },
-    [activeTab, reportMode]
+    [activeTab, reportMode, canValidateFieldReports]
   );
 
   const handleExportLeaveCsv = React.useCallback(() => {
@@ -2849,7 +2974,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         }}
         leaveCountThisMonth={leaveCountThisMonth}
         pendingLeaveCount={pendingLeaveCount}
-        pendingFieldReportCount={pendingFieldReportCount}
+        pendingFieldReportCount={
+          canValidateFieldReports ? pendingFieldReportCount : 0
+        }
         isAdmin={isAdmin}
         canAccessAdminMenus={hasFullAdminMenus}
         canValidateLeave={canValidateLeave}
@@ -2914,9 +3041,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     : activeTab === 'leave-calendar'
                       ? 'Kalender Cuti & Kesiagaan Personel'
                       : activeTab === 'field-report'
-                        ? canValidateLeave
+                        ? canValidateFieldReports
                           ? 'Lapor & Rekapitulasi Pegawai'
-                          : 'Lapor Pegawai'
+                          : isPustuPicRestricted
+                            ? 'Daftar Nama Lapor Pegawai'
+                            : 'Lapor Pegawai'
                         : canValidateLeave
                           ? 'Permohonan & Validasi Cuti Pegawai'
                           : 'Portal Pengajuan Cuti Pegawai'}
@@ -3039,6 +3168,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onJumpToMonth={(y, m) =>
                     handlePatchFilters({ year: y, month: m })
                   }
+                  onOpenPdfMonthlyLeave={() =>
+                    openPdfModal('leave-monthly-takers')
+                  }
                   readOnly={!canEditSchedule || isCoordinator}
                 />
               )}
@@ -3074,7 +3206,21 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
 
               {activeTab === 'field-report' && (
                 <FieldReportView
-                  canValidate={canValidateLeave}
+                  canValidate={canValidateFieldReports}
+                  canViewPhotos={canViewFieldReportPhotos}
+                  isReadOnlyNameList={isPustuPicRestricted}
+                  hasGasConnected={Boolean(
+                    (spreadsheetDb.gasWebAppUrl || '').trim()
+                  )}
+                  syncingDrivePhotos={syncingDrivePhotos}
+                  onSyncPhotosToDrive={() =>
+                    void handleSyncFieldReportPhotosToDrive()
+                  }
+                  onOpenPdfFieldReports={
+                    canValidateFieldReports
+                      ? () => openPdfModal('field-report-recap')
+                      : undefined
+                  }
                   currentAdmin={activeAdmin}
                   allEmployees={employees}
                   year={filters.year}
@@ -3116,6 +3262,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                     handlePatchFilters({ tempatTugas: fac })
                   }
                   onExportLeaveCsv={handleExportLeaveCsv}
+                  onOpenPdfMonthlyLeaveTakers={() =>
+                    openPdfModal('leave-monthly-takers')
+                  }
                   onOpenPdfLeaveRecap={() => openPdfModal('leave-recap')}
                 />
               )}
@@ -3252,10 +3401,17 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         holidays={holidays}
         leaveQuotas={leaveQuotas}
         leaveSettings={leaveSettings}
+        leaveRequests={leaveRequests}
+        fieldReports={fieldReports}
+        canPrintFieldReportRecap={canValidateFieldReports}
         filters={filters}
         onClose={() => setPdfModalOpen(false)}
-        onGenerated={(filename) =>
-          showToast(`Laporan PDF berhasil diunduh: ${filename}`)
+        onGenerated={(filename: string, mode: PdfDeliveryMode) =>
+          showToast(
+            mode === 'new-tab'
+              ? `Laporan PDF dibuka di tab baru: ${filename}`
+              : `Laporan PDF berhasil diunduh: ${filename}`
+          )
         }
       />
 
@@ -3265,7 +3421,9 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         onSelectTab={handleSelectTab}
         leaveCountThisMonth={leaveCountThisMonth}
         pendingLeaveCount={pendingLeaveCount}
-        pendingFieldReportCount={pendingFieldReportCount}
+        pendingFieldReportCount={
+          canValidateFieldReports ? pendingFieldReportCount : 0
+        }
         isAdmin={isAdmin}
         canAccessAdminMenus={hasFullAdminMenus}
         canValidateLeave={canValidateLeave}

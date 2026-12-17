@@ -14,7 +14,9 @@ export type GasClientAction =
   | 'pushAll'
   | 'saveMonthSchedule'
   | 'submitLeaveRequest'
-  | 'submitFieldReport';
+  | 'submitFieldReport'
+  | 'syncPhotosToDrive'
+  | 'testDrive';
 
 export interface GasClientRequest {
   webAppUrl: string;

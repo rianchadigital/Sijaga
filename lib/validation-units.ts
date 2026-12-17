@@ -467,3 +467,54 @@ export function canAccountValidateUnit(
     return u.trim().toLowerCase() === rawLower;
   });
 }
+
+const RESTRICTED_PUSTU_PIC_USERNAMES = new Set([
+  'pic_pari',
+  'pic_lancang',
+  'pic_untungjawa',
+]);
+
+const RESTRICTED_PUSTU_UNITS = new Set<ValidationUnit>([
+  'Pustu Pari',
+  'Pustu Lancang',
+  'Pustu Untung Jawa',
+]);
+
+/**
+ * Identifies PIC accounts for Pustu Pulau Pari, Pustu Pulau Lancang, and Pustu Pulau Untung Jawa.
+ * These accounts may validate leave requests for their own Pustu, but in the Lapor menu
+ * they are restricted to viewing the read-only name list only (no approval actions and no photo access).
+ */
+export function isRestrictedPustuPic(acc: AdminAccount | null): boolean {
+  if (!acc) return false;
+  const norm = normalizeAdminAccount(acc);
+  if (norm.role === 'superadmin' || norm.canManageUsers) return false;
+  const u = (norm.username || '').trim().toLowerCase();
+  if (RESTRICTED_PUSTU_PIC_USERNAMES.has(u)) return true;
+  if (
+    norm.role === 'pic' &&
+    Array.isArray(norm.assignedUnits) &&
+    norm.assignedUnits.length > 0 &&
+    norm.assignedUnits.every((unit) => {
+      const matched = matchValidationUnitName(unit);
+      return matched !== null && RESTRICTED_PUSTU_UNITS.has(matched);
+    })
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function canAccountValidateFieldReports(
+  acc: AdminAccount | null
+): boolean {
+  if (!acc) return false;
+  if (isRestrictedPustuPic(acc)) return false;
+  return canAccountValidateAnyLeave(acc);
+}
+
+export function canAccountViewFieldReportPhotos(
+  acc: AdminAccount | null
+): boolean {
+  return canAccountValidateFieldReports(acc);
+}

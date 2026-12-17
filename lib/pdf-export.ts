@@ -2,9 +2,11 @@ import { jsPDF } from 'jspdf';
 import autoTable, { CellHookData } from 'jspdf-autotable';
 import {
   Employee,
+  FieldReport,
   FilterState,
   HolidayItem,
   LeaveQuotaMap,
+  LeaveRequest,
   LeaveSettings,
   MonthSchedule,
   ScheduleStore,
@@ -27,14 +29,18 @@ import { computeWorkReport } from './report-utils';
 export type PdfReportType =
   | 'schedule'
   | 'recap'
+  | 'leave-monthly-takers'
   | 'leave-recap'
+  | 'field-report-recap'
   | 'monthly-report'
   | 'annual-report';
 export type PdfPaperSize = 'a4' | 'f4';
+export type PdfDeliveryMode = 'new-tab' | 'download';
 
 export interface PdfExportOptions {
   reportType: PdfReportType;
   paperSize: PdfPaperSize;
+  deliveryMode?: PdfDeliveryMode;
   includeLegend: boolean;
   includeSignature: boolean;
   cityAndDate: string;
@@ -292,10 +298,79 @@ function compactPdfCode(code: string): string {
   return code;
 }
 
+function deliverPdfDocument(
+  doc: jsPDF,
+  filename: string,
+  deliveryMode: PdfDeliveryMode = 'new-tab'
+): string {
+  doc.setProperties({
+    title: filename.replace(/\.pdf$/i, ''),
+    subject: 'Laporan Resmi SIJAGA — PKM Kepulauan Seribu Selatan',
+  });
+
+  if (deliveryMode === 'download') {
+    doc.save(filename);
+    return filename;
+  }
+
+  // Default: open PDF in a popup new browser tab via Blob URL & anchor element
+  try {
+    const pdfBlob = doc.output('blob');
+    const blobUrl = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    // Keep Blob URL active long enough for viewing, printing, or saving inside the new tab
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }, 10 * 60 * 1000);
+  } catch {
+    doc.save(filename);
+  }
+
+  return filename;
+}
+
+function formatIsoDateShortId(iso: string): string {
+  const parts = (iso || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return iso || '-';
+  const [y, m, d] = parts;
+  const mName = INDONESIAN_MONTHS[m - 1]?.slice(0, 3) || String(m);
+  return `${d} ${mName} ${y}`;
+}
+
+function getFieldReportTypeLabelPdf(type: string): string {
+  switch (type) {
+    case 'DLAW':
+      return 'Dinas Luar Awal';
+    case 'DLAK':
+      return 'Dinas Luar Akhir';
+    case 'DLP':
+      return 'Dinas Luar Penuh';
+    case 'SAKIT':
+      return 'Sakit';
+    case 'UPACARA':
+      return 'Upacara';
+    default:
+      return type;
+  }
+}
+
 export interface LeavePdfExtraData {
   schedules: ScheduleStore;
   leaveQuotas: LeaveQuotaMap;
   leaveSettings: LeaveSettings;
+  leaveRequests?: LeaveRequest[];
+  fieldReports?: FieldReport[];
 }
 
 export function generateSchedulePdf(
@@ -307,6 +382,7 @@ export function generateSchedulePdf(
   options: PdfExportOptions,
   leaveExtra?: LeavePdfExtraData
 ): string {
+  const deliveryMode: PdfDeliveryMode = options.deliveryMode || 'new-tab';
   const doc = createPdfDoc(options.paperSize);
   const { year, month } = filters;
   const monthName = INDONESIAN_MONTHS[month - 1];
@@ -621,8 +697,383 @@ export function generateSchedulePdf(
     const filename = isAnnual
       ? `LAPORAN_TAHUNAN_JAM_KERJA_CUTI_${year}.pdf`
       : `LAPORAN_BULANAN_JAM_KERJA_CUTI_${monthName.toUpperCase()}_${year}.pdf`;
-    doc.save(filename);
-    return filename;
+    return deliverPdfDocument(doc, filename, deliveryMode);
+  }
+
+  // Dedicated Monthly Field Report Recap PDF (Rekapitulasi & Validasi Lapor per Bulan)
+  if (options.reportType === 'field-report-recap') {
+    const allReports = leaveExtra?.fieldReports || [];
+    const monthPrefixNoDash = `${year}-${String(month).padStart(2, '0')}`;
+    const monthReports = allReports
+      .filter((r) => (r.activityDate || '').startsWith(monthPrefixNoDash))
+      .sort((a, b) =>
+        (a.activityDate || '').localeCompare(b.activityDate || '')
+      );
+
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let rejectedCount = 0;
+    const typeCounts: Record<string, number> = {
+      DLAW: 0,
+      DLAK: 0,
+      DLP: 0,
+      SAKIT: 0,
+      UPACARA: 0,
+    };
+    for (const r of monthReports) {
+      if (r.status === 'approved') approvedCount++;
+      else if (r.status === 'rejected') rejectedCount++;
+      else pendingCount++;
+      typeCounts[r.reportType] = (typeCounts[r.reportType] || 0) + 1;
+    }
+
+    const summaryLine = [
+      `Periode: ${monthName} ${year}`,
+      `Total: ${monthReports.length} Laporan`,
+      `Disetujui: ${approvedCount}`,
+      `Menunggu: ${pendingCount}`,
+      `Ditolak: ${rejectedCount}`,
+      `Rincian — DLAW:${typeCounts.DLAW} · DLAK:${typeCounts.DLAK} · DLP:${typeCounts.DLP} · SAKIT:${typeCounts.SAKIT} · UPACARA:${typeCounts.UPACARA}`,
+    ].join('   |   ');
+
+    const startY = drawInstitutionalHeader(
+      doc,
+      `REKAPITULASI & VALIDASI LAPOR PEGAWAI — ${monthName.toUpperCase()} ${year}`,
+      'Laporan Dinas Luar (DLAW, DLAK, DLP), Sakit, dan Upacara Disertai Validasi GPS & QR Foto',
+      summaryLine
+    );
+
+    const headRow = [
+      'No',
+      'Tanggal',
+      'Nama Pegawai & NIP',
+      'Tempat Tugas',
+      'Jenis',
+      'Nama Kegiatan & Tempat',
+      'Wilayah GPS & Koordinat',
+      'Kode QR',
+      'Status & Validator',
+    ];
+
+    const bodyRows =
+      monthReports.length > 0
+        ? monthReports.map((rep, idx) => {
+            const wilayahParts = [
+              rep.gpsKelurahan ? `Kel. ${rep.gpsKelurahan}` : '',
+              rep.gpsKecamatan ? `Kec. ${rep.gpsKecamatan}` : '',
+            ].filter(Boolean);
+            const wilayahText =
+              wilayahParts.length > 0
+                ? wilayahParts.join(', ')
+                : rep.gpsAddress || '';
+            const coordText =
+              rep.latitude != null && rep.longitude != null
+                ? `${rep.latitude.toFixed(5)}, ${rep.longitude.toFixed(5)}`
+                : 'GPS tidak tercatat';
+            const gpsCell = wilayahText
+              ? `${wilayahText}\n${coordText}`
+              : coordText;
+
+            const statusLabel =
+              rep.status === 'approved'
+                ? 'Disetujui'
+                : rep.status === 'rejected'
+                  ? 'Ditolak'
+                  : 'Menunggu';
+            const statusCell = rep.validatedBy
+              ? `${statusLabel}\n(${rep.validatedBy})`
+              : statusLabel;
+
+            return [
+              String(idx + 1),
+              formatIsoDateShortId(rep.activityDate),
+              `${rep.employeeName}\nNIP. ${rep.employeeNip || '-'}`,
+              getShortFacilityName(rep.tempatTugas),
+              `${rep.reportType}\n${getFieldReportTypeLabelPdf(rep.reportType)}`,
+              `${rep.activityName}\nLokasi: ${rep.activityLocation}`,
+              gpsCell,
+              rep.verificationCode || '-',
+              statusCell,
+            ];
+          })
+        : [
+            [
+              '-',
+              '-',
+              `Tidak ada laporan pegawai pada bulan ${monthName} ${year}.`,
+              '-',
+              '-',
+              '-',
+              '-',
+              '-',
+              '-',
+            ],
+          ];
+
+    autoTable(doc, {
+      startY,
+      head: [headRow],
+      body: bodyRows,
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 6.8,
+        cellPadding: 1.6,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 20, halign: 'center' },
+        2: { cellWidth: 42 },
+        3: { cellWidth: 28 },
+        4: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        5: { halign: 'left' },
+        6: { cellWidth: 42 },
+        7: { cellWidth: 22, halign: 'center' },
+        8: { cellWidth: 28, halign: 'center' },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section === 'body' && data.column.index === 8) {
+          const val = String(data.cell.raw || '');
+          if (val.startsWith('Disetujui')) {
+            data.cell.styles.fillColor = [240, 253, 250];
+            data.cell.styles.textColor = [15, 118, 110];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (val.startsWith('Ditolak')) {
+            data.cell.styles.fillColor = [254, 226, 226];
+            data.cell.styles.textColor = [185, 28, 28];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (val.startsWith('Menunggu')) {
+            data.cell.styles.fillColor = [254, 243, 199];
+            data.cell.styles.textColor = [146, 64, 14];
+            data.cell.styles.fontStyle = 'bold';
+          }
+        }
+      },
+    });
+
+    const finalY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 25;
+
+    drawLegendAndSignature(doc, finalY, [], monthHolidays, {
+      ...options,
+      includeLegend: false,
+    });
+    addPageFooters(doc);
+
+    const filename = `LAPORAN_REKAP_LAPOR_PEGAWAI_${monthName.toUpperCase()}_${year}.pdf`;
+    return deliverPdfDocument(doc, filename, deliveryMode);
+  }
+
+  // Dedicated Monthly Leave Takers PDF (ONLY employees taking leave/izin in that month)
+  if (options.reportType === 'leave-monthly-takers') {
+    const schedules = leaveExtra?.schedules || {};
+    const leaveQuotas = leaveExtra?.leaveQuotas || {};
+    const leaveSettings = leaveExtra?.leaveSettings || DEFAULT_LEAVE_SETTINGS;
+    const leaveRequests = leaveExtra?.leaveRequests || [];
+    const shortMonth = monthName.slice(0, 3);
+    const monthPrefixNoDash = `${year}-${String(month).padStart(2, '0')}`;
+
+    const allSummaries = computeEmployeeLeaveSummaries(
+      employees,
+      schedules,
+      monthSchedule,
+      year,
+      month,
+      leaveQuotas,
+      leaveSettings
+    );
+    const monthlyTakers = allSummaries.filter(
+      (s) => s.monthLeaveCount > 0 || s.monthIzinCount > 0
+    );
+
+    // Map approved leave replacements for that month
+    const replacementMap = new Map<string, string[]>();
+    for (const req of leaveRequests) {
+      if (req.status !== 'approved' || !req.replacementEmployeeName) continue;
+      const matchesMonth =
+        (Array.isArray(req.dates) &&
+          req.dates.some((d) => d.year === year && d.month === month)) ||
+        (req.startDate && req.startDate.startsWith(monthPrefixNoDash)) ||
+        (req.endDate && req.endDate.startsWith(monthPrefixNoDash));
+      if (!matchesMonth) continue;
+      const list = replacementMap.get(req.employeeId) || [];
+      if (!list.includes(req.replacementEmployeeName)) {
+        list.push(req.replacementEmployeeName);
+      }
+      replacementMap.set(req.employeeId, list);
+    }
+
+    const totalCtDays = monthlyTakers.reduce(
+      (sum, s) => sum + s.monthLeaveCount,
+      0
+    );
+    const totalIzinDays = monthlyTakers.reduce(
+      (sum, s) => sum + s.monthIzinCount,
+      0
+    );
+
+    const takersSummaryLine = [
+      `Periode: ${monthName} ${year}`,
+      `Tempat Tugas: ${filters.tempatTugas || 'Semua Lokasi'}`,
+      `Pegawai Mengambil Cuti/Izin: ${monthlyTakers.length} Pegawai`,
+      `Total Cuti (CT): ${totalCtDays} Hari`,
+      `Total Izin: ${totalIzinDays} Hari`,
+    ].join('   |   ');
+
+    const startY = drawInstitutionalHeader(
+      doc,
+      `LAPORAN DAFTAR PEGAWAI CUTI & IZIN — BULAN ${monthName.toUpperCase()} ${year}`,
+      `Khusus Pegawai yang Mengambil Cuti Tahunan (CT) / Izin pada Bulan ${monthName} ${year}`,
+      takersSummaryLine
+    );
+
+    const headRow = [
+      'No',
+      'Nama Pegawai & NIP',
+      'Tempat Tugas & Jabatan',
+      'Status',
+      `Tanggal Cuti/Izin (${shortMonth} ${year})`,
+      'Cuti (CT)',
+      'Izin',
+      'Pengganti Selama Cuti',
+      `Cuti ${year}`,
+      'Sisa Hak',
+    ];
+
+    const bodyRows =
+      monthlyTakers.length > 0
+        ? monthlyTakers.map((s, idx) => {
+            const reps = replacementMap.get(s.emp.id) || [];
+            const dateParts: string[] = [];
+            if (s.monthLeaveDays.length > 0) {
+              dateParts.push(
+                `CT: ${s.monthLeaveDays.map((d) => `${d} ${shortMonth}`).join(', ')}`
+              );
+            }
+            if (s.monthIzinCount > 0) {
+              dateParts.push(`IZIN: ${s.monthIzinCount} hari`);
+            }
+            return [
+              String(idx + 1),
+              `${s.emp.nama}\nNIP. ${s.emp.nip || '-'}`,
+              `${getShortFacilityName(s.emp.tempatTugas)}\n${s.emp.jabatan}`,
+              s.emp.statusKepegawaian,
+              dateParts.join('\n') || '-',
+              s.monthLeaveCount > 0 ? `${s.monthLeaveCount} hr` : '-',
+              s.monthIzinCount > 0 ? `${s.monthIzinCount} hr` : '-',
+              reps.length > 0 ? reps.join(', ') : '-',
+              `${s.annualLeaveCount} / ${s.annualQuota} hr`,
+              `${s.remainingQuota} hr`,
+            ];
+          })
+        : [
+            [
+              '-',
+              `Tidak ada pegawai yang mengambil cuti atau izin pada bulan ${monthName} ${year}.`,
+              '-',
+              '-',
+              '-',
+              '0',
+              '0',
+              '-',
+              '-',
+              '-',
+            ],
+          ];
+
+    const footRow =
+      monthlyTakers.length > 0
+        ? [
+            '',
+            `TOTAL PEGAWAI CUTI / IZIN (${monthlyTakers.length} Pegawai)`,
+            '',
+            '',
+            '',
+            `${totalCtDays} hr`,
+            `${totalIzinDays} hr`,
+            '',
+            '',
+            '',
+          ]
+        : undefined;
+
+    autoTable(doc, {
+      startY,
+      head: [headRow],
+      body: bodyRows,
+      ...(footRow ? { foot: [footRow] } : {}),
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      showFoot: 'lastPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7,
+        cellPadding: 1.7,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [190, 24, 93],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        halign: 'right',
+      },
+      columnStyles: {
+        0: { cellWidth: 9, halign: 'center' },
+        1: { cellWidth: 48 },
+        2: { cellWidth: 42 },
+        3: { cellWidth: 18, halign: 'center' },
+        4: { halign: 'left' },
+        5: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+        6: { cellWidth: 14, halign: 'right' },
+        7: { cellWidth: 38 },
+        8: { cellWidth: 20, halign: 'right' },
+        9: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section === 'foot' && data.column.index === 1) {
+          data.cell.styles.halign = 'left';
+        }
+        if (data.section === 'body' && data.column.index === 5) {
+          data.cell.styles.textColor = [190, 24, 93];
+        }
+      },
+    });
+
+    const finalY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 25;
+
+    drawLegendAndSignature(doc, finalY, [], monthHolidays, {
+      ...options,
+      includeLegend: false,
+    });
+    addPageFooters(doc);
+
+    const filename = `LAPORAN_PEGAWAI_CUTI_${monthName.toUpperCase()}_${year}.pdf`;
+    return deliverPdfDocument(doc, filename, deliveryMode);
   }
 
   const filterSummary = buildFilterSummary(filters, employees.length);
@@ -818,8 +1269,7 @@ export function generateSchedulePdf(
     addPageFooters(doc);
 
     const filename = `LAPORAN_REKAP_KEKUATAN_CUTI_${monthName.toUpperCase()}_${year}.pdf`;
-    doc.save(filename);
-    return filename;
+    return deliverPdfDocument(doc, filename, deliveryMode);
   }
 
   if (options.reportType === 'recap') {
@@ -916,8 +1366,7 @@ export function generateSchedulePdf(
     addPageFooters(doc);
 
     const filename = `LAPORAN_REKAP_JAM_KERJA_${monthName.toUpperCase()}_${year}.pdf`;
-    doc.save(filename);
-    return filename;
+    return deliverPdfDocument(doc, filename, deliveryMode);
   }
 
   // Monthly Matrix Schedule Report (Days 1..daysInMonth)
@@ -1089,6 +1538,5 @@ export function generateSchedulePdf(
   addPageFooters(doc);
 
   const filename = `LAPORAN_JADWAL_JAM_KERJA_${monthName.toUpperCase()}_${year}.pdf`;
-  doc.save(filename);
-  return filename;
+  return deliverPdfDocument(doc, filename, deliveryMode);
 }

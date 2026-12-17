@@ -49,9 +49,10 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('SIJAGA Database')
-      .addItem('1. Setup / Perbarui 7 Sheet Database', 'setupDatabase')
+      .addItem('1. Setup / Perbarui 8 Sheet Database', 'setupDatabase')
       .addItem('2. Cek Status Database', 'showDatabaseStatusAlert')
       .addItem('3. Paksa Sinkronisasi Semua Browser', 'forceBumpVersionMenu')
+      .addItem('4. Otorisasi & Uji Folder Foto Google Drive', 'authorizeDriveFolder')
       .addToUi();
   } catch (err) {
     // Abaikan jika dijalankan di luar konteks UI Spreadsheet
@@ -279,18 +280,75 @@ function setupDatabase() {
     }
   }
 
+  var driveCheck = checkDriveFolderAccess_(false);
   var version = bumpDbVersion_();
 
   return {
     ok: true,
-    message: 'Setup 7 sheet database selesai.',
+    message: 'Setup 8 sheet database selesai.',
     spreadsheetId: ss.getId(),
     spreadsheetName: ss.getName(),
     createdSheets: created,
     existingSheets: existing,
+    driveFolderId: DRIVE_LAPOR_FOLDER_ID,
+    driveFolderName: driveCheck.folderName || '',
+    driveFolderUrl: driveCheck.folderUrl || '',
+    driveError: driveCheck.error || '',
     version: version,
     serverTime: new Date().toISOString(),
   };
+}
+
+/**
+ * Jalankan fungsi ini sekali di Apps Script (atau dari menu SIJAGA Database)
+ * untuk memastikan akun Google telah memberi izin tulis ke folder Google Drive foto Lapor.
+ */
+function authorizeDriveFolder() {
+  var res = checkDriveFolderAccess_(true);
+  try {
+    SpreadsheetApp.getUi().alert(
+      res.ok ? 'Google Drive SIJAGA Siap Digunakan' : 'Akses Folder Google Drive Gagal',
+      res.ok
+        ? 'Folder tujuan berhasil diverifikasi & uji tulis sukses:\nNama: ' + res.folderName + '\nID: ' + res.folderId + '\nURL: ' + res.folderUrl
+        : 'Gagal mengakses folder Google Drive (' + DRIVE_LAPOR_FOLDER_ID + '):\n' + res.error + '\n\nPastikan akun Google pemilik script memiliki akses Editor pada folder tersebut.',
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+  } catch (_uiErr) {
+    // Abaikan jika dijalankan langsung dari editor Apps Script
+  }
+  return res;
+}
+
+function checkDriveFolderAccess_(runWriteProbe) {
+  try {
+    var folder = DriveApp.getFolderById(DRIVE_LAPOR_FOLDER_ID);
+    var folderName = folder.getName();
+    var folderUrl = folder.getUrl();
+    if (runWriteProbe) {
+      var probeBlob = Utilities.newBlob('SIJAGA_DRIVE_OK', 'text/plain', '_sijaga_drive_probe.txt');
+      var probeFile = folder.createFile(probeBlob);
+      try {
+        probeFile.setTrashed(true);
+      } catch (_trashErr) {
+        // Abaikan jika trash gagal
+      }
+    }
+    return {
+      ok: true,
+      folderId: DRIVE_LAPOR_FOLDER_ID,
+      folderName: folderName,
+      folderUrl: folderUrl,
+      error: '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      folderId: DRIVE_LAPOR_FOLDER_ID,
+      folderName: '',
+      folderUrl: '',
+      error: String(err),
+    };
+  }
 }
 
 function showDatabaseStatusAlert() {
@@ -390,6 +448,12 @@ function doPost(e) {
     }
     if (action === 'submitFieldReport') {
       return jsonResponse_(appendFieldReport_(body.payload || {}));
+    }
+    if (action === 'syncPhotosToDrive') {
+      return jsonResponse_(syncFieldReportPhotosToDrive_(body.payload || {}));
+    }
+    if (action === 'testDrive') {
+      return jsonResponse_(checkDriveFolderAccess_(true));
     }
 
     return jsonResponse_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
@@ -891,6 +955,8 @@ function pushAllDatabase_(payload) {
   }
 
   // 8. Tulis DB_LAPORAN_PEGAWAI (laporan DLAW/DLAK/DLP/SAKIT/UPACARA + foto Drive & koordinat GPS)
+  var driveUploadedCount = 0;
+  var firstDriveError = '';
   var reportSheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
   if (!reportSheet) {
     setupDatabase();
@@ -899,7 +965,14 @@ function pushAllDatabase_(payload) {
   if (reportSheet) {
     ensureLaporanExtraHeaders_(reportSheet);
     var reportRows = fieldReports.map(function (fr) {
+      var hadDriveBefore = Boolean(fr.photoDriveUrl && fr.photoDriveFileId);
       var driveAsset = saveFieldReportPhotoToDrive_(fr);
+      if (!hadDriveBefore && driveAsset.url) {
+        driveUploadedCount++;
+      }
+      if (!firstDriveError && driveAsset.error) {
+        firstDriveError = driveAsset.error;
+      }
       return [
         fr.id || '',
         fr.employeeId || '',
@@ -945,6 +1018,8 @@ function pushAllDatabase_(payload) {
     spreadsheetName: ss.getName(),
     version: newVersion,
     serverTime: nowIso,
+    driveUploadedCount: driveUploadedCount,
+    driveError: firstDriveError,
     summary: {
       employees: employees.length,
       scheduleRows: jadwalRows.length,
@@ -1159,24 +1234,27 @@ function ensureLaporanExtraHeaders_(sheet) {
  * (Folder ID: 13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp).
  */
 function saveFieldReportPhotoToDrive_(fr) {
-  if (!fr) return { fileId: '', url: '' };
+  if (!fr) return { fileId: '', url: '', error: '' };
   if (fr.photoDriveUrl && fr.photoDriveFileId) {
     return {
       fileId: String(fr.photoDriveFileId),
       url: String(fr.photoDriveUrl),
+      error: '',
     };
   }
-  var dataUrl = String(fr.photoDataUrl || '');
-  var match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  var dataUrl = String(fr.photoDataUrl || '').trim();
+  var match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
   if (!match) {
     return {
       fileId: String(fr.photoDriveFileId || ''),
       url: String(fr.photoDriveUrl || ''),
+      error: dataUrl ? 'Format foto bukan base64 image yang valid.' : '',
     };
   }
   try {
     var mimeType = match[1] || 'image/jpeg';
-    var bytes = Utilities.base64Decode(match[2]);
+    var cleanBase64 = String(match[2] || '').replace(/\s+/g, '');
+    var bytes = Utilities.base64Decode(cleanBase64);
     var safeName = String(fr.employeeName || 'pegawai')
       .replace(/[^a-zA-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
@@ -1186,13 +1264,32 @@ function saveFieldReportPhotoToDrive_(fr) {
       'LAPOR',
       String(fr.reportType || 'DLP').toUpperCase(),
       String(fr.activityDate || 'tanggal'),
-      safeName,
+      safeName || 'pegawai',
       String(fr.verificationCode || fr.id || Date.now()),
     ].join('_') + '.' + ext;
 
     var folder = DriveApp.getFolderById(DRIVE_LAPOR_FOLDER_ID);
     var blob = Utilities.newBlob(bytes, mimeType, fileName);
     var file = folder.createFile(blob);
+    try {
+      var descParts = [
+        'SIJAGA Lapor PKM Kep. Seribu Selatan',
+        'Pegawai: ' + String(fr.employeeName || '-'),
+        'Jenis: ' + String(fr.reportType || '-'),
+        'Tanggal: ' + String(fr.activityDate || '-'),
+        'Kegiatan: ' + String(fr.activityName || '-'),
+        'Tempat: ' + String(fr.activityLocation || '-'),
+      ];
+      if (fr.gpsKelurahan || fr.gpsKecamatan) {
+        descParts.push('Wilayah: Kel. ' + String(fr.gpsKelurahan || '-') + ', Kec. ' + String(fr.gpsKecamatan || '-'));
+      }
+      if (fr.verificationCode) {
+        descParts.push('QR Valid: ' + String(fr.verificationCode));
+      }
+      file.setDescription(descParts.join(' | '));
+    } catch (_descErr) {
+      // Abaikan jika gagal menulis deskripsi file
+    }
     try {
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     } catch (_shareErr) {
@@ -1201,13 +1298,133 @@ function saveFieldReportPhotoToDrive_(fr) {
     return {
       fileId: file.getId(),
       url: file.getUrl(),
+      error: '',
     };
-  } catch (_err) {
+  } catch (err) {
     return {
       fileId: String(fr.photoDriveFileId || ''),
       url: String(fr.photoDriveUrl || ''),
+      error: String(err),
     };
   }
+}
+
+/**
+ * Mengunggah semua foto laporan yang belum tersimpan di Google Drive
+ * (baik yang sudah ada di DB_LAPORAN_PEGAWAI maupun dari payload aplikasi).
+ */
+function syncFieldReportPhotosToDrive_(payload) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  if (!sheet) {
+    setupDatabase();
+    sheet = ss.getSheetByName(SHEET_NAMES.LAPORAN);
+  }
+  ensureLaporanExtraHeaders_(sheet);
+
+  var folderCheck = checkDriveFolderAccess_(false);
+  if (!folderCheck.ok) {
+    return {
+      ok: false,
+      error:
+        'Akses folder Google Drive (' + DRIVE_LAPOR_FOLDER_ID + ') gagal: ' +
+        folderCheck.error +
+        '. Buka Apps Script -> jalankan fungsi authorizeDriveFolder() -> Deploy Versi Baru.',
+      folderId: DRIVE_LAPOR_FOLDER_ID,
+    };
+  }
+
+  var incomingReports = Array.isArray(payload.fieldReports) ? payload.fieldReports : [];
+  var uploadedCount = 0;
+  var alreadySyncedCount = 0;
+  var failedCount = 0;
+  var firstError = '';
+  var updatedMap = {};
+
+  var values = sheet.getDataRange().getValues();
+  var headers = values.length > 0 ? values[0] : [];
+  var colIdx = {};
+  for (var c = 0; c < headers.length; c++) {
+    colIdx[String(headers[c] || '').trim()] = c;
+  }
+
+  var existingIds = {};
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    var id = String(row[colIdx.id] || '').trim();
+    if (!id) continue;
+    existingIds[id] = true;
+
+    var existingUrl = String(row[colIdx.photoDriveUrl] || '').trim();
+    var existingFileId = String(row[colIdx.photoDriveFileId] || '').trim();
+    if (existingUrl && existingFileId) {
+      alreadySyncedCount++;
+      updatedMap[id] = { id: id, photoDriveUrl: existingUrl, photoDriveFileId: existingFileId };
+      continue;
+    }
+
+    var photoDataUrl = String(row[colIdx.photoDataUrl] || '').trim();
+    if (!photoDataUrl) continue;
+
+    var asset = saveFieldReportPhotoToDrive_({
+      id: id,
+      employeeName: String(row[colIdx.employeeName] || ''),
+      reportType: String(row[colIdx.reportType] || 'DLP'),
+      activityDate: formatIsoCell_(row[colIdx.activityDate]),
+      activityName: String(row[colIdx.activityName] || ''),
+      activityLocation: String(row[colIdx.activityLocation] || ''),
+      gpsKelurahan: String(row[colIdx.gpsKelurahan] || ''),
+      gpsKecamatan: String(row[colIdx.gpsKecamatan] || ''),
+      verificationCode: String(row[colIdx.verificationCode] || ''),
+      photoDataUrl: photoDataUrl,
+    });
+
+    if (asset.url && asset.fileId) {
+      sheet.getRange(r + 1, 31, 1, 2).setValues([[asset.url, asset.fileId]]);
+      uploadedCount++;
+      updatedMap[id] = { id: id, photoDriveUrl: asset.url, photoDriveFileId: asset.fileId };
+    } else if (asset.error) {
+      failedCount++;
+      if (!firstError) firstError = asset.error;
+    }
+  }
+
+  // Juga proses laporan dari payload yang belum masuk DB_LAPORAN_PEGAWAI
+  for (var k = 0; k < incomingReports.length; k++) {
+    var fr = incomingReports[k];
+    if (!fr || !fr.id || existingIds[fr.id]) continue;
+    var resApp = appendFieldReport_(fr);
+    if (resApp.photoDriveUrl) {
+      uploadedCount++;
+      updatedMap[fr.id] = {
+        id: fr.id,
+        photoDriveUrl: resApp.photoDriveUrl,
+        photoDriveFileId: resApp.photoDriveFileId || '',
+      };
+    } else if (resApp.driveError) {
+      failedCount++;
+      if (!firstError) firstError = resApp.driveError;
+    }
+  }
+
+  var newVersion = uploadedCount > 0 ? bumpDbVersion_() : getDbVersion_();
+  var updatedReports = Object.keys(updatedMap).map(function (key) {
+    return updatedMap[key];
+  });
+
+  return {
+    ok: true,
+    folderId: DRIVE_LAPOR_FOLDER_ID,
+    folderName: folderCheck.folderName,
+    folderUrl: folderCheck.folderUrl,
+    uploadedCount: uploadedCount,
+    alreadySyncedCount: alreadySyncedCount,
+    failedCount: failedCount,
+    driveError: firstError,
+    updatedReports: updatedReports,
+    version: newVersion,
+    serverTime: new Date().toISOString(),
+  };
 }
 
 function appendFieldReport_(fr) {
@@ -1223,13 +1440,40 @@ function appendFieldReport_(fr) {
   var existingRows = readTableObjects_(sheet);
   for (var i = 0; i < existingRows.length; i++) {
     if (String(existingRows[i].id || '') === reportId) {
+      var existUrl = String(existingRows[i].photoDriveUrl || '').trim();
+      var existFileId = String(existingRows[i].photoDriveFileId || '').trim();
+      var retryErr = '';
+      // Jika baris sudah ada tetapi foto belum masuk Drive, unggah sekarang
+      if (!existUrl && (fr.photoDataUrl || existingRows[i].photoDataUrl)) {
+        var retryAsset = saveFieldReportPhotoToDrive_({
+          id: reportId,
+          employeeName: fr.employeeName || existingRows[i].employeeName,
+          reportType: fr.reportType || existingRows[i].reportType,
+          activityDate: fr.activityDate || formatIsoCell_(existingRows[i].activityDate),
+          activityName: fr.activityName || existingRows[i].activityName,
+          activityLocation: fr.activityLocation || existingRows[i].activityLocation,
+          gpsKelurahan: fr.gpsKelurahan || existingRows[i].gpsKelurahan,
+          gpsKecamatan: fr.gpsKecamatan || existingRows[i].gpsKecamatan,
+          verificationCode: fr.verificationCode || existingRows[i].verificationCode,
+          photoDataUrl: fr.photoDataUrl || existingRows[i].photoDataUrl,
+        });
+        if (retryAsset.url && retryAsset.fileId) {
+          sheet.getRange(i + 2, 31, 1, 2).setValues([[retryAsset.url, retryAsset.fileId]]);
+          existUrl = retryAsset.url;
+          existFileId = retryAsset.fileId;
+          bumpDbVersion_();
+        } else if (retryAsset.error) {
+          retryErr = retryAsset.error;
+        }
+      }
       return {
         ok: true,
         duplicate: true,
         spreadsheetName: ss.getName(),
         version: getDbVersion_(),
-        photoDriveUrl: existingRows[i].photoDriveUrl || '',
-        photoDriveFileId: existingRows[i].photoDriveFileId || '',
+        photoDriveUrl: existUrl,
+        photoDriveFileId: existFileId,
+        driveError: retryErr,
         serverTime: new Date().toISOString(),
       };
     }
@@ -1279,6 +1523,7 @@ function appendFieldReport_(fr) {
     version: newVersion,
     photoDriveUrl: driveAsset.url || '',
     photoDriveFileId: driveAsset.fileId || '',
+    driveError: driveAsset.error || '',
     serverTime: new Date().toISOString(),
   };
 }

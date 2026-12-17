@@ -14,6 +14,8 @@ const ALLOWED_ACTIONS = new Set([
   'saveMonthSchedule',
   'submitLeaveRequest',
   'submitFieldReport',
+  'syncPhotosToDrive',
+  'testDrive',
 ]);
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB guard

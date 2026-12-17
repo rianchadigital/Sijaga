@@ -14,8 +14,10 @@ import {
   ExternalLink,
   Eye,
   FileCheck2,
+  FolderSync,
   MapPin,
   MessageCircle,
+  Printer,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -56,6 +58,12 @@ import { exportFieldReportsToCsv, triggerCsvDownload } from '@/lib/csv';
 
 interface FieldReportViewProps {
   canValidate: boolean;
+  canViewPhotos?: boolean;
+  isReadOnlyNameList?: boolean;
+  hasGasConnected?: boolean;
+  syncingDrivePhotos?: boolean;
+  onSyncPhotosToDrive?: () => void;
+  onOpenPdfFieldReports?: () => void;
   currentAdmin: AdminAccount | null;
   allEmployees: Employee[];
   year: number;
@@ -150,6 +158,12 @@ function getTypeLabel(type: FieldReportType): string {
 
 export default function FieldReportView({
   canValidate,
+  canViewPhotos: canViewPhotosProp,
+  isReadOnlyNameList = false,
+  hasGasConnected = false,
+  syncingDrivePhotos = false,
+  onSyncPhotosToDrive,
+  onOpenPdfFieldReports,
   currentAdmin,
   allEmployees,
   year,
@@ -163,6 +177,13 @@ export default function FieldReportView({
   onOpenScheduleAtDate,
   onOpenCalendarAtDate,
 }: FieldReportViewProps) {
+  const canViewPhotos =
+    typeof canViewPhotosProp === 'boolean'
+      ? canViewPhotosProp && !isReadOnlyNameList
+      : canValidate && !isReadOnlyNameList;
+  const canValidateFull = canValidate && !isReadOnlyNameList;
+  const showRecapTab = canValidateFull || isReadOnlyNameList;
+
   const todayPeriod = React.useMemo(() => getCurrentPeriod(), []);
   const todayIso = formatIsoDate(
     todayPeriod.year,
@@ -176,11 +197,18 @@ export default function FieldReportView({
     [year]
   );
 
-  // Admin sub-tab: default to recap/validation when signed in as Admin/PIC
+  // Admin/PIC sub-tab: default to recap/validation (or read-only name list for Pustu PIC)
   const [rawSubTab, setSubTab] = React.useState<'recap' | 'form'>(
-    canValidate ? 'recap' : 'form'
+    showRecapTab ? 'recap' : 'form'
   );
-  const subTab: 'recap' | 'form' = canValidate ? rawSubTab : 'form';
+  const subTab: 'recap' | 'form' = showRecapTab ? rawSubTab : 'form';
+
+  const unsyncedDrivePhotoCount = React.useMemo(
+    () =>
+      fieldReports.filter((r) => Boolean(r.photoDataUrl && !r.photoDriveUrl))
+        .length,
+    [fieldReports]
+  );
 
   // Employee searchable combobox state
   const [selectedEmpId, setSelectedEmpId] = React.useState<string>('');
@@ -688,7 +716,7 @@ export default function FieldReportView({
   return (
     <div className="space-y-5">
       {/* Sub-navigation bar when Admin/PIC is logged in */}
-      {canValidate && (
+      {showRecapTab && (
         <div className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
             <button
@@ -701,8 +729,12 @@ export default function FieldReportView({
               }`}
             >
               <FileCheck2 className="w-3.5 h-3.5 text-teal-700" />
-              <span>Rekapitulasi &amp; Validasi Lapor</span>
-              {monthStats.pending > 0 && (
+              <span>
+                {isReadOnlyNameList
+                  ? 'Daftar Nama Lapor'
+                  : 'Rekapitulasi & Validasi Lapor'}
+              </span>
+              {canValidateFull && monthStats.pending > 0 && (
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-slate-950">
                   {monthStats.pending}
                 </span>
@@ -724,17 +756,212 @@ export default function FieldReportView({
 
           {currentAdmin && (
             <div className="text-xs text-slate-500 px-2">
-              Validator aktif:{' '}
-              <strong className="text-slate-800">{currentAdmin.displayName}</strong>
+              {isReadOnlyNameList ? (
+                <>
+                  Mode PIC Pustu (
+                  <strong className="text-slate-800">
+                    {currentAdmin.displayName}
+                  </strong>
+                  ): hanya daftar nama laporan
+                </>
+              ) : (
+                <>
+                  Validator aktif:{' '}
+                  <strong className="text-slate-800">
+                    {currentAdmin.displayName}
+                  </strong>
+                </>
+              )}
             </div>
           )}
         </div>
       )}
 
       {/* ================================================================= */}
+      {/* RESTRICTED PUSTU PIC VIEW: DAFTAR NAMA SAJA (NO FOTO / VALIDASI)  */}
+      {/* ================================================================= */}
+      {isReadOnlyNameList && subTab === 'recap' && (
+        <section
+          aria-label="Daftar nama laporan pegawai"
+          className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                Daftar Nama Lapor Pegawai —{' '}
+                {scopeAllMonths ? 'Semua Periode' : `${monthName} ${year}`}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tampilan khusus PIC Pustu (Pari, Lancang, Untung Jawa): hanya menampilkan daftar nama pegawai yang melapor tanpa akses validasi maupun bukti foto.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!scopeAllMonths && onChangePeriod && (
+                <div className="inline-flex items-center gap-1.5">
+                  <select
+                    aria-label="Pilih bulan daftar nama lapor"
+                    value={month}
+                    onChange={(e) => onChangePeriod(year, Number(e.target.value))}
+                    className="h-9 px-2.5 text-xs font-medium bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-teal-700"
+                  >
+                    {INDONESIAN_MONTHS.map((mLabel, idx) => (
+                      <option key={mLabel} value={idx + 1}>
+                        {mLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Pilih tahun daftar nama lapor"
+                    value={year}
+                    onChange={(e) => onChangePeriod(Number(e.target.value), month)}
+                    className="h-9 px-2.5 text-xs font-mono font-medium bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-teal-700"
+                  >
+                    {selectableYears.map((yOpt) => (
+                      <option key={yOpt} value={yOpt}>
+                        {yOpt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setScopeAllMonths((v) => !v)}
+                className={`px-3 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ${
+                  scopeAllMonths
+                    ? 'bg-teal-50 text-teal-900 border-teal-300'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {scopeAllMonths ? 'Periode: Semua Bulan' : 'Semua Periode'}
+              </button>
+            </div>
+          </div>
+
+          <div className="px-5 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg overflow-x-auto">
+              {(['all', 'DLAW', 'DLAK', 'DLP', 'SAKIT', 'UPACARA'] as const).map(
+                (t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setFilterType(t)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      filterType === t
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {t === 'all' ? 'Semua Jenis' : t}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="relative flex-1 min-w-[200px] max-w-xs ml-auto">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={recapSearch}
+                onChange={(e) => setRecapSearch(e.target.value)}
+                placeholder="Cari nama pegawai atau tempat tugas..."
+                className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-teal-700"
+              />
+            </div>
+          </div>
+
+          <div className="sheet-scroll overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                  <th className="px-3.5 py-2.5 text-center w-10">No</th>
+                  <th className="px-3.5 py-2.5 whitespace-nowrap">Tanggal</th>
+                  <th className="px-4 py-2.5 min-w-[220px]">
+                    Nama Pegawai &amp; Tempat Tugas
+                  </th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Jenis</th>
+                  <th className="px-3.5 py-2.5 min-w-[200px]">
+                    Kegiatan &amp; Lokasi
+                  </th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {scopedReports.map((rep, idx) => (
+                  <tr key={rep.id} className="hover:bg-slate-50/70 align-top">
+                    <td className="px-3.5 py-3 text-center font-mono tabular-nums text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td className="px-3.5 py-3 whitespace-nowrap font-mono tabular-nums font-semibold text-slate-900">
+                      {formatDateId(rep.activityDate)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">
+                        {rep.employeeName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {getShortFacilityName(rep.tempatTugas)}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <span
+                        className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${getTypeStyle(
+                          rep.reportType
+                        )}`}
+                      >
+                        {rep.reportType}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-3">
+                      <div className="font-medium text-slate-800 leading-snug">
+                        {rep.activityName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {rep.activityLocation}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {rep.status === 'approved' ? (
+                        <span className="inline-flex items-center gap-1 text-teal-800 font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Disetujui
+                        </span>
+                      ) : rep.status === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1 text-rose-700 font-semibold">
+                          <XCircle className="w-3.5 h-3.5" />
+                          Ditolak
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                          <Clock className="w-3.5 h-3.5" />
+                          Menunggu
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+
+                {scopedReports.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-5 py-12 text-center text-slate-500"
+                    >
+                      Belum ada daftar laporan pegawai ({scopeAllMonths ? 'semua periode' : `${monthName} ${year}`}).
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* ================================================================= */}
       {/* ADMIN VIEW: REKAPITULASI & VALIDASI LAPORAN PEGAWAI + LIHAT FOTO  */}
       {/* ================================================================= */}
-      {canValidate && subTab === 'recap' && (
+      {canValidateFull && subTab === 'recap' && (
         <div className="space-y-5">
           {/* KPI Strip */}
           <section
@@ -845,6 +1072,31 @@ export default function FieldReportView({
                     ? 'Periode: Semua Bulan'
                     : `Semua Periode`}
                 </button>
+                {hasGasConnected && onSyncPhotosToDrive && (
+                  <button
+                    type="button"
+                    onClick={onSyncPhotosToDrive}
+                    disabled={syncingDrivePhotos}
+                    title="Unggah ulang foto laporan yang belum tersimpan di Google Drive"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-xl hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                  >
+                    <FolderSync
+                      className={`w-3.5 h-3.5 text-sky-700 ${
+                        syncingDrivePhotos ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {syncingDrivePhotos
+                        ? 'Menyinkronkan Drive...'
+                        : 'Sinkron Foto Drive'}
+                    </span>
+                    {unsyncedDrivePhotoCount > 0 && !syncingDrivePhotos && (
+                      <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-700 text-white">
+                        {unsyncedDrivePhotoCount}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleExportRecapCsv}
@@ -854,6 +1106,16 @@ export default function FieldReportView({
                   <Download className="w-3.5 h-3.5 text-slate-500" />
                   <span>Unduh CSV</span>
                 </button>
+                {onOpenPdfFieldReports && (
+                  <button
+                    type="button"
+                    onClick={onOpenPdfFieldReports}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-xl hover:bg-teal-800 transition-colors whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Cetak PDF ({monthName.slice(0, 3)})</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1187,7 +1449,7 @@ export default function FieldReportView({
       {/* ================================================================= */}
       {/* FORM LAPOR PEGAWAI (DLAW, DLAK, DLP, SAKIT + KAMERA & GPS)        */}
       {/* ================================================================= */}
-      {(!canValidate || subTab === 'form') && (
+      {(!showRecapTab || subTab === 'form') && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* Left 7 Cols: Form Input Lapor */}
           <section
@@ -1839,7 +2101,7 @@ export default function FieldReportView({
                       </div>
                     )}
                   </div>
-                  {canValidate && rep.photoDataUrl && (
+                  {canViewPhotos && rep.photoDataUrl && (
                     <button
                       type="button"
                       onClick={() => setViewingReport(rep)}
@@ -1866,7 +2128,7 @@ export default function FieldReportView({
       {/* ADMIN PHOTO VIEWER MODAL ("Lihat Foto")                           */}
       {/* ================================================================= */}
       <AnimatePresence>
-        {viewingReport && (
+        {canViewPhotos && viewingReport && (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
             <motion.div
               initial={{ opacity: 0 }}
