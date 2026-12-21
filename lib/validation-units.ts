@@ -29,40 +29,59 @@ export const DEFAULT_UNIT_PICS: Record<ValidationUnit, DefaultUnitPicDef> = {
   },
   UKP: {
     unit: 'UKP',
-    picName: 'dr. Dedy Hari Irawan',
+    picName: 'dr. Dede Hary Irawan',
     defaultUsername: 'pic_ukp',
     roleTitle: 'PIC Validasi UKP',
     description: 'Upaya Kesehatan Perseorangan (PKM Kep. Seribu Selatan)',
   },
   ADMEN: {
     unit: 'ADMEN',
-    picName: 'Pipit Apriyani, A. Md, Kep',
+    picName: 'Pipit Apriyani, A.Md.Kep',
     defaultUsername: 'pic_admen',
     roleTitle: 'PIC Validasi ADMEN',
     description: 'Administrasi & Manajemen / PJLP (PKM Kep. Seribu Selatan)',
   },
   'Pustu Pari': {
     unit: 'Pustu Pari',
-    picName: 'dr. Rahma Qonita',
+    picName: 'dr. Rahmah Erfa Qorina',
     defaultUsername: 'pic_pari',
     roleTitle: 'PIC Pustu Pulau Pari',
     description: 'Puskesmas Pembantu Pulau Pari',
   },
   'Pustu Lancang': {
     unit: 'Pustu Lancang',
-    picName: 'dr. Markus',
+    picName: 'dr. Markus Septian',
     defaultUsername: 'pic_lancang',
     roleTitle: 'PIC Pustu Pulau Lancang',
     description: 'Puskesmas Pembantu Pulau Lancang',
   },
   'Pustu Untung Jawa': {
     unit: 'Pustu Untung Jawa',
-    picName: 'drg. Randy Oknelis',
+    picName: 'drg. Ahmad Randi Oknelis',
     defaultUsername: 'pic_untungjawa',
     roleTitle: 'PIC Pustu Pulau Untung Jawa',
     description: 'Puskesmas Pembantu Pulau Untung Jawa',
   },
 };
+
+const LEGACY_PIC_NAME_FIXES: Record<string, string> = {
+  'dr. dedy hari irawan': 'dr. Dede Hary Irawan',
+  'pipit apriyani, a. md, kep': 'Pipit Apriyani, A.Md.Kep',
+  'pipit apriyani, a. md. kep': 'Pipit Apriyani, A.Md.Kep',
+  'dr. rahma qonita': 'dr. Rahmah Erfa Qorina',
+  'dr. markus': 'dr. Markus Septian',
+  'drg. randy oknelis': 'drg. Ahmad Randi Oknelis',
+};
+
+/**
+ * Corrects legacy abbreviated/misspelled Kapustu, Kasatpel UKP, and ADMEN PIC names
+ * to match the exact name & academic title in Data Pegawai (lib/initial-employees.json).
+ */
+export function canonicalizeLegacyPicName(rawName?: string): string {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return '';
+  return LEGACY_PIC_NAME_FIXES[trimmed.toLowerCase()] || trimmed;
+}
 
 export function getDefaultPicWaContacts(): PicWaContactsMap {
   const map: PicWaContactsMap = {};
@@ -90,8 +109,10 @@ export function mergePicWaContactsWithDefaults(
     const matchedUnit = matchValidationUnitName(key);
     const targetKey = matchedUnit || key;
     const fallbackName = matchedUnit ? DEFAULT_UNIT_PICS[matchedUnit].picName : '';
+    const normalizedPicName =
+      canonicalizeLegacyPicName(val.picName) || fallbackName;
     merged[targetKey] = {
-      picName: String(val.picName || '').trim() || fallbackName,
+      picName: normalizedPicName,
       waNumber: String(val.waNumber || '').trim(),
     };
   }
@@ -268,8 +289,8 @@ export function resolvePicForValidationUnit(
   );
 
   const picName =
-    fromMap?.picName?.trim() ||
-    matchedAdmin?.displayName?.trim() ||
+    canonicalizeLegacyPicName(fromMap?.picName) ||
+    canonicalizeLegacyPicName(matchedAdmin?.displayName) ||
     defaultDef.picName;
 
   const waNumber =
@@ -352,9 +373,12 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
     }
   }
 
+  const displayName = canonicalizeLegacyPicName(acc.displayName);
+
   if (role === 'superadmin') {
     return {
       ...acc,
+      displayName,
       role: 'superadmin',
       assignedUnits: [],
       canEditSchedule: true,
@@ -367,6 +391,7 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
   if (role === 'coordinator') {
     return {
       ...acc,
+      displayName,
       role: 'coordinator',
       assignedUnits: [],
       canEditSchedule:
@@ -379,6 +404,7 @@ export function normalizeAdminAccount(acc: AdminAccount): AdminAccount {
 
   return {
     ...acc,
+    displayName,
     role: 'pic',
     assignedUnits,
     canEditSchedule:

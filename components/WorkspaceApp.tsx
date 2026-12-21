@@ -2110,13 +2110,19 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
         showToast(errMsg);
         return;
       }
-      const updatedItems = Array.isArray(res.updated)
-        ? (res.updated as {
+      const updatedItems = Array.isArray(res.updatedReports)
+        ? (res.updatedReports as {
             id: string;
             photoDriveUrl?: string;
             photoDriveFileId?: string;
           }[])
-        : [];
+        : Array.isArray(res.updated)
+          ? (res.updated as {
+              id: string;
+              photoDriveUrl?: string;
+              photoDriveFileId?: string;
+            }[])
+          : [];
       if (updatedItems.length > 0) {
         const map = new Map(updatedItems.map((u) => [u.id, u]));
         const nextReports = latestStateRef.current.fieldReports.map((r) => {

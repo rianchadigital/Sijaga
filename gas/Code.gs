@@ -277,6 +277,11 @@ function setupDatabase() {
     }
     if (def.name === SHEET_NAMES.ADMIN && sheet.getLastRow() <= 1) {
       seedDefaultAdminAccounts_(sheet);
+    } else if (def.name === SHEET_NAMES.ADMIN && sheet.getLastRow() > 1) {
+      migrateLegacyPicNamesInAdminSheet_(sheet);
+    }
+    if (def.name === SHEET_NAMES.PENGATURAN && sheet.getLastRow() > 1) {
+      migrateLegacyPicNamesInSettingsSheet_(sheet);
     }
   }
 
@@ -301,22 +306,53 @@ function setupDatabase() {
 
 /**
  * Jalankan fungsi ini sekali di Apps Script (atau dari menu SIJAGA Database)
- * untuk memastikan akun Google telah memberi izin tulis ke folder Google Drive foto Lapor.
+ * untuk memicu persetujuan izin Google Drive (https://www.googleapis.com/auth/drive)
+ * dan menguji akses tulis ke folder Google Drive foto Lapor.
+ *
+ * PENTING:
+ * 1. Jika muncul dialog "Otorisasi diperlukan", klik "Tinjau izin" -> pilih akun Google
+ *    -> "Lanjutan" -> "Buka ... (tidak aman)" -> "Izinkan".
+ * 2. Setelah selesai tanpa error, klik "Terapkan" -> "Kelola deployment" -> ikon pensil
+ *    -> Versi: "Versi baru" -> "Terapkan" agar Web App ikut memakai izin Drive terbaru.
  */
 function authorizeDriveFolder() {
-  var res = checkDriveFolderAccess_(true);
+  // Sengaja dipanggil langsung tanpa try/catch agar Google Apps Script selalu
+  // mendeteksi & meminta izin OAuth Google Drive (https://www.googleapis.com/auth/drive).
+  var folder = DriveApp.getFolderById(DRIVE_LAPOR_FOLDER_ID);
+  var folderName = folder.getName();
+  var folderUrl = folder.getUrl();
+
+  var probeBlob = Utilities.newBlob('SIJAGA_DRIVE_OK', 'text/plain', '_sijaga_drive_probe.txt');
+  var probeFile = folder.createFile(probeBlob);
+  try {
+    probeFile.setTrashed(true);
+  } catch (_trashErr) {
+    // Abaikan jika trash gagal
+  }
+
+  var msg =
+    'Folder tujuan berhasil diverifikasi & uji tulis sukses:\n' +
+    'Nama: ' + folderName + '\n' +
+    'ID: ' + DRIVE_LAPOR_FOLDER_ID + '\n' +
+    'URL: ' + folderUrl + '\n\n' +
+    'Langkah berikutnya: Terapkan -> Kelola deployment -> Edit (ikon pensil) -> Versi: Versi baru -> Terapkan.';
+  Logger.log(msg);
   try {
     SpreadsheetApp.getUi().alert(
-      res.ok ? 'Google Drive SIJAGA Siap Digunakan' : 'Akses Folder Google Drive Gagal',
-      res.ok
-        ? 'Folder tujuan berhasil diverifikasi & uji tulis sukses:\nNama: ' + res.folderName + '\nID: ' + res.folderId + '\nURL: ' + res.folderUrl
-        : 'Gagal mengakses folder Google Drive (' + DRIVE_LAPOR_FOLDER_ID + '):\n' + res.error + '\n\nPastikan akun Google pemilik script memiliki akses Editor pada folder tersebut.',
+      'Google Drive SIJAGA Siap Digunakan',
+      msg,
       SpreadsheetApp.getUi().ButtonSet.OK
     );
   } catch (_uiErr) {
-    // Abaikan jika dijalankan langsung dari editor Apps Script
+    // Normal jika dijalankan langsung dari editor Apps Script
   }
-  return res;
+  return {
+    ok: true,
+    folderId: DRIVE_LAPOR_FOLDER_ID,
+    folderName: folderName,
+    folderUrl: folderUrl,
+    error: '',
+  };
 }
 
 function checkDriveFolderAccess_(runWriteProbe) {
@@ -1643,6 +1679,73 @@ function hashPasswordGas_(password) {
   return hex;
 }
 
+var LEGACY_PIC_NAME_FIXES_ = {
+  'dr. dedy hari irawan': 'dr. Dede Hary Irawan',
+  'pipit apriyani, a. md, kep': 'Pipit Apriyani, A.Md.Kep',
+  'pipit apriyani, a. md. kep': 'Pipit Apriyani, A.Md.Kep',
+  'dr. rahma qonita': 'dr. Rahmah Erfa Qorina',
+  'dr. markus': 'dr. Markus Septian',
+  'drg. randy oknelis': 'drg. Ahmad Randi Oknelis',
+};
+
+function canonicalizeLegacyPicName_(rawName) {
+  var trimmed = String(rawName || '').trim();
+  if (!trimmed) return '';
+  return LEGACY_PIC_NAME_FIXES_[trimmed.toLowerCase()] || trimmed;
+}
+
+function migrateLegacyPicNamesInAdminSheet_(sheet) {
+  if (!sheet || sheet.getLastRow() <= 1) return;
+  var range = sheet.getRange(2, 3, sheet.getLastRow() - 1, 1);
+  var values = range.getValues();
+  var changed = false;
+  for (var i = 0; i < values.length; i++) {
+    var orig = String(values[i][0] || '').trim();
+    var fixed = canonicalizeLegacyPicName_(orig);
+    if (fixed && fixed !== orig) {
+      values[i][0] = fixed;
+      changed = true;
+    }
+  }
+  if (changed) {
+    range.setValues(values);
+  }
+}
+
+function migrateLegacyPicNamesInSettingsSheet_(sheet) {
+  if (!sheet || sheet.getLastRow() <= 1) return;
+  var range = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3);
+  var values = range.getValues();
+  var changed = false;
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0] || '').trim() !== 'picWaContacts') continue;
+    try {
+      var parsed = JSON.parse(String(values[i][1] || '{}'));
+      var updatedRow = false;
+      Object.keys(parsed).forEach(function (unitKey) {
+        var entry = parsed[unitKey];
+        if (!entry || typeof entry !== 'object') return;
+        var origName = String(entry.picName || '').trim();
+        var fixedName = canonicalizeLegacyPicName_(origName);
+        if (fixedName && fixedName !== origName) {
+          entry.picName = fixedName;
+          updatedRow = true;
+        }
+      });
+      if (updatedRow) {
+        values[i][1] = JSON.stringify(parsed);
+        values[i][2] = new Date().toISOString();
+        changed = true;
+      }
+    } catch (_err) {
+      // Abaikan JSON rusak
+    }
+  }
+  if (changed) {
+    range.setValues(values);
+  }
+}
+
 /**
  * Mengisi user default Super Admin, Admin Utama, Pimpinan, 6 PIC Validasi Unit Kerja,
  * dan 2 PIC Koordinator Group TIM A & TIM B ke sheet DB_ADMIN saat pertama kali setup
@@ -1652,11 +1755,11 @@ function hashPasswordGas_(password) {
  *  - admin          / pkmkss2026     (Admin Utama)
  *  - pimpinan       / pimpinan2026   (Kepala Puskesmas / Pimpinan)
  *  - pic_ukm        / sijaga2026     (PIC UKM: Ns. Budiman, S. Kep)
- *  - pic_ukp        / sijaga2026     (PIC UKP: dr. Dedy Hari Irawan)
- *  - pic_admen      / sijaga2026     (PIC ADMEN: Pipit Apriyani, A. Md, Kep)
- *  - pic_pari       / sijaga2026     (PIC Pustu Pari: dr. Rahma Qonita)
- *  - pic_lancang    / sijaga2026     (PIC Pustu Lancang: dr. Markus)
- *  - pic_untungjawa / sijaga2026     (PIC Pustu Untung Jawa: drg. Randy Oknelis)
+ *  - pic_ukp        / sijaga2026     (PIC UKP: dr. Dede Hary Irawan)
+ *  - pic_admen      / sijaga2026     (PIC ADMEN: Pipit Apriyani, A.Md.Kep)
+ *  - pic_pari       / sijaga2026     (PIC Pustu Pari: dr. Rahmah Erfa Qorina)
+ *  - pic_lancang    / sijaga2026     (PIC Pustu Lancang: dr. Markus Septian)
+ *  - pic_untungjawa / sijaga2026     (PIC Pustu Untung Jawa: drg. Ahmad Randi Oknelis)
  *  - pic_tima       / sijaga2026     (PIC Koordinator Group TIM A — Khusus Edit Jadwal)
  *  - pic_timb       / sijaga2026     (PIC Koordinator Group TIM B — Khusus Edit Jadwal)
  */
@@ -1670,11 +1773,11 @@ function seedDefaultAdminAccounts_(sheet) {
     ['adm-1', 'admin', 'Saeful Muslimin, SKM', 'Admin Utama / Kasubbag TU', adminHash, 'superadmin', '[]', true, true, true, "'"],
     ['adm-2', 'pimpinan', 'dr. Ignatius Dendy Purnama', 'Kepala Puskesmas / Pimpinan', pimpinanHash, 'superadmin', '[]', true, true, true, "'"],
     ['pic-1', 'pic_ukm', 'Ns. Budiman, S. Kep', 'PIC Validasi UKM', picHash, 'pic', '["UKM"]', true, true, false, "'"],
-    ['pic-2', 'pic_ukp', 'dr. Dedy Hari Irawan', 'PIC Validasi UKP', picHash, 'pic', '["UKP"]', true, true, false, "'"],
-    ['pic-3', 'pic_admen', 'Pipit Apriyani, A. Md, Kep', 'PIC Validasi ADMEN', picHash, 'pic', '["ADMEN"]', true, true, false, "'"],
-    ['pic-4', 'pic_pari', 'dr. Rahma Qonita', 'PIC Pustu Pulau Pari', picHash, 'pic', '["Pustu Pari"]', true, true, false, "'"],
-    ['pic-5', 'pic_lancang', 'dr. Markus', 'PIC Pustu Pulau Lancang', picHash, 'pic', '["Pustu Lancang"]', true, true, false, "'"],
-    ['pic-6', 'pic_untungjawa', 'drg. Randy Oknelis', 'PIC Pustu Pulau Untung Jawa', picHash, 'pic', '["Pustu Untung Jawa"]', true, true, false, "'"],
+    ['pic-2', 'pic_ukp', 'dr. Dede Hary Irawan', 'PIC Validasi UKP', picHash, 'pic', '["UKP"]', true, true, false, "'"],
+    ['pic-3', 'pic_admen', 'Pipit Apriyani, A.Md.Kep', 'PIC Validasi ADMEN', picHash, 'pic', '["ADMEN"]', true, true, false, "'"],
+    ['pic-4', 'pic_pari', 'dr. Rahmah Erfa Qorina', 'PIC Pustu Pulau Pari', picHash, 'pic', '["Pustu Pari"]', true, true, false, "'"],
+    ['pic-5', 'pic_lancang', 'dr. Markus Septian', 'PIC Pustu Pulau Lancang', picHash, 'pic', '["Pustu Lancang"]', true, true, false, "'"],
+    ['pic-6', 'pic_untungjawa', 'drg. Ahmad Randi Oknelis', 'PIC Pustu Pulau Untung Jawa', picHash, 'pic', '["Pustu Untung Jawa"]', true, true, false, "'"],
     ['coord-tima', 'pic_tima', 'PIC Koordinator Group TIM A', 'PIC Koordinator Group TIM A (Edit Jadwal)', picHash, 'coordinator', '[]', true, false, false, "'"],
     ['coord-timb', 'pic_timb', 'PIC Koordinator Group TIM B', 'PIC Koordinator Group TIM B (Edit Jadwal)', picHash, 'coordinator', '[]', true, false, false, "'"],
   ];

@@ -33,7 +33,7 @@ import {
   ShiftCodeConfig,
   SpreadsheetDbConfig,
 } from '@/lib/types';
-import { GAS_CODE_GS } from '@/lib/gas-template';
+import { GAS_APPSSCRIPT_JSON, GAS_CODE_GS } from '@/lib/gas-template';
 import { callGasEndpoint, isValidGasWebAppUrl } from '@/lib/gas-client';
 
 export interface GasDatabasePayload {
@@ -103,6 +103,7 @@ export default function GasDatabasePanel({
   const [showToken, setShowToken] = React.useState(false);
   const [showCodeViewer, setShowCodeViewer] = React.useState(true);
   const [copiedCode, setCopiedCode] = React.useState(false);
+  const [copiedManifest, setCopiedManifest] = React.useState(false);
   const [busyAction, setBusyAction] = React.useState<GasActionState>(null);
   const [statusError, setStatusError] = React.useState<string | null>(null);
   const [needsStaticConfigUpload, setNeedsStaticConfigUpload] =
@@ -112,6 +113,13 @@ export default function GasDatabasePanel({
     detail: string;
     sheets?: Record<string, number>;
   } | null>(null);
+
+  const isDriveAuthError = Boolean(
+    statusError &&
+      /DriveApp|getFolderById|auth\/drive|izin|authorizeDriveFolder/i.test(
+        statusError
+      )
+  );
 
   const effectiveGasUrl = urlDraft ?? spreadsheetDb.gasWebAppUrl ?? '';
   const effectiveToken = tokenDraft ?? spreadsheetDb.gasApiToken ?? '';
@@ -461,6 +469,17 @@ export default function GasDatabasePanel({
     }
   };
 
+  const handleCopyManifest = async () => {
+    try {
+      await navigator.clipboard.writeText(GAS_APPSSCRIPT_JSON);
+      setCopiedManifest(true);
+      onToast('Isi appsscript.json (dengan izin Google Drive) disalin ke clipboard.');
+      setTimeout(() => setCopiedManifest(false), 2200);
+    } catch {
+      onToast('Gagal menyalin appsscript.json otomatis.');
+    }
+  };
+
   const handleDownloadCode = () => {
     const blob = new Blob([GAS_CODE_GS], {
       type: 'text/javascript;charset=utf-8',
@@ -701,8 +720,60 @@ export default function GasDatabasePanel({
 
         {/* Error & Status Feedback */}
         {statusError && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-            {statusError}
+          <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 space-y-3">
+            <div>{statusError}</div>
+
+            {isDriveAuthError && (
+              <div className="p-3 bg-white border border-red-200/80 rounded-lg text-slate-800 space-y-2.5">
+                <div className="font-semibold text-red-900">
+                  Solusi Pasti Izin Google Drive (oauthScopes appsscript.json):
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700 leading-relaxed">
+                  <li>
+                    Buka editor <strong>Apps Script</strong> → klik{' '}
+                    <strong>Setelan Proyek</strong> (ikon roda gigi) → centang{' '}
+                    <strong>Tampilkan file manifes &quot;appsscript.json&quot; di editor</strong>.
+                  </li>
+                  <li>
+                    Kembali ke tab <strong>Editor</strong> → buka file{' '}
+                    <code className="font-mono text-teal-800">appsscript.json</code> → ganti isinya dengan kode di bawah (klik <strong>Salin appsscript.json</strong>), lalu <strong>Simpan (Ctrl+S)</strong>.
+                  </li>
+                  <li>
+                    Buka <code className="font-mono text-teal-800">Code.gs</code> terbaru → pastikan sudah ditempel &amp; disimpan → pilih fungsi{' '}
+                    <code className="font-mono text-teal-800">authorizeDriveFolder</code> di dropdown toolbar atas → klik <strong>Jalankan</strong> → klik{' '}
+                    <strong>Tinjau izin → Lanjutan → Buka ... (tidak aman) → Izinkan</strong>.
+                  </li>
+                  <li>
+                    Klik <strong>Terapkan → Kelola deployment → Edit (ikon pensil) → Versi: Versi baru → Terapkan</strong> (wajib Versi baru agar izin Drive aktif di Web App).
+                  </li>
+                </ol>
+                <div className="relative rounded-lg border border-slate-200 bg-slate-900 text-slate-100 overflow-hidden">
+                  <div className="px-3 py-1.5 bg-slate-800 border-b border-slate-700 flex items-center justify-between text-[11px]">
+                    <span className="font-mono text-teal-300">appsscript.json</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyManifest}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-teal-200 hover:text-white bg-slate-700 rounded"
+                    >
+                      {copiedManifest ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Salin appsscript.json</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-2.5 text-[10.5px] leading-relaxed font-mono overflow-auto max-h-44">
+                    <code>{GAS_APPSSCRIPT_JSON}</code>
+                  </pre>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -836,15 +907,16 @@ export default function GasDatabasePanel({
                 </div>
               </div>
 
-              {/* Schema list (7 sheets) */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 text-[11px]">
+              {/* Schema list (8 sheets) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                 {[
-                  { name: 'DB_PEGAWAI', desc: 'Master 157 pegawai' },
+                  { name: 'DB_PEGAWAI', desc: 'Master pegawai' },
                   { name: 'DB_JADWAL', desc: 'Jadwal d1–d31 / bulan' },
                   { name: 'DB_PERMOHONAN_CUTI', desc: 'Pengajuan & validasi' },
-                  { name: 'DB_KODE_SHIFT', desc: '13 kode & jam kerja' },
+                  { name: 'DB_LAPORAN_PEGAWAI', desc: 'Lapor & link Drive' },
+                  { name: 'DB_KODE_SHIFT', desc: 'Kode & jam kerja' },
                   { name: 'DB_LIBUR_NASIONAL', desc: 'Daftar libur nasional' },
-                  { name: 'DB_PENGATURAN', desc: 'Jatah & aturan cuti' },
+                  { name: 'DB_PENGATURAN', desc: 'Jatah & kontak PIC' },
                   { name: 'DB_ADMIN', desc: 'Akun Admin & PIC' },
                 ].map((tbl) => (
                   <div
@@ -859,6 +931,35 @@ export default function GasDatabasePanel({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              {/* Manifest appsscript.json (Wajib untuk izin Google Drive) */}
+              <div className="rounded-lg border border-sky-200 bg-sky-50/60 overflow-hidden">
+                <div className="px-3.5 py-2 bg-sky-100/70 border-b border-sky-200 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-sky-950">
+                    appsscript.json (Manifes Izin Google Drive — Folder ID: 13W8gUOKqksqWi5nWJA654g2Z4JAlUBDp)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyManifest}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-sky-900 bg-white border border-sky-200 hover:bg-sky-50 rounded shrink-0"
+                  >
+                    {copiedManifest ? (
+                      <>
+                        <Check className="w-3 h-3 text-teal-700" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Salin appsscript.json</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="p-3 text-[10.5px] leading-relaxed font-mono text-slate-800 overflow-auto max-h-40">
+                  <code>{GAS_APPSSCRIPT_JSON}</code>
+                </pre>
               </div>
 
               {/* Code Viewer */}
