@@ -243,7 +243,7 @@ export function buildFieldReportWhatsAppText(
     : 'Tidak tersedia';
 
   const lines = [
-    '\\asisten-kepegawaian',
+    '\\sijaga',
     '',
     '*LAPORAN PEGAWAI — SIJAGA*',
     'PKM Kepulauan Seribu Selatan',

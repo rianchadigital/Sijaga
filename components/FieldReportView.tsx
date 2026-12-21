@@ -74,6 +74,8 @@ interface FieldReportViewProps {
   ) => void;
   onApproveReport: (reportId: string, note?: string) => void;
   onRejectReport: (reportId: string, note?: string) => void;
+  onBulkApproveReports?: (reportIds: string[], note?: string) => void;
+  onBulkRejectReports?: (reportIds: string[], note?: string) => void;
   onRevokeApproval: (reportId: string) => void;
   onChangePeriod?: (year: number, month: number) => void;
   onOpenScheduleAtDate?: (year: number, month: number) => void;
@@ -172,6 +174,8 @@ export default function FieldReportView({
   onSubmitReport,
   onApproveReport,
   onRejectReport,
+  onBulkApproveReports,
+  onBulkRejectReports,
   onRevokeApproval,
   onChangePeriod,
   onOpenScheduleAtDate,
@@ -276,6 +280,11 @@ export default function FieldReportView({
   >('all');
   const [recapSearch, setRecapSearch] = React.useState('');
   const [noteDrafts, setNoteDrafts] = React.useState<Record<string, string>>({});
+  const [selectedReportIds, setSelectedReportIds] = React.useState<Set<string>>(
+    () => new Set()
+  );
+  const [bulkNote, setBulkNote] = React.useState<string>('');
+  const selectAllRef = React.useRef<HTMLInputElement>(null);
   const [viewingReport, setViewingReport] = React.useState<FieldReport | null>(
     null
   );
@@ -444,7 +453,7 @@ export default function FieldReportView({
       });
     } catch {
       setCameraError(
-        'Kamera langsung tidak dapat diakses di browser ini. Gunakan tombol "Kamera HP" untuk memotret langsung.'
+        'Kamera langsung tidak dapat diakses di browser ini. Membuka kamera perangkat secara otomatis...'
       );
       nativeCameraInputRef.current?.click();
     }
@@ -711,6 +720,78 @@ export default function FieldReportView({
     const csv = exportFieldReportsToCsv(scopedReports, year, month);
     const label = scopeAllMonths ? 'Semua_Periode' : `${monthName}_${year}`;
     triggerCsvDownload(csv, `Rekap_Lapor_Pegawai_${label}.csv`);
+  };
+
+  // Bulk checklist selection (exclusive to menu Lapor full validator table)
+  const visiblePendingIds = React.useMemo(
+    () => scopedReports.filter((r) => r.status === 'pending').map((r) => r.id),
+    [scopedReports]
+  );
+
+  const selectedPendingIds = React.useMemo(
+    () => visiblePendingIds.filter((id) => selectedReportIds.has(id)),
+    [visiblePendingIds, selectedReportIds]
+  );
+
+  const allPendingSelected =
+    visiblePendingIds.length > 0 &&
+    selectedPendingIds.length === visiblePendingIds.length;
+  const somePendingSelected =
+    selectedPendingIds.length > 0 && !allPendingSelected;
+
+  React.useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = somePendingSelected;
+    }
+  }, [somePendingSelected]);
+
+  const toggleSelectAllPending = () => {
+    if (visiblePendingIds.length === 0) return;
+    setSelectedReportIds((prev) => {
+      const next = new Set(prev);
+      if (allPendingSelected) {
+        for (const id of visiblePendingIds) next.delete(id);
+      } else {
+        for (const id of visiblePendingIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOnePending = (reportId: string) => {
+    setSelectedReportIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(reportId)) next.delete(reportId);
+      else next.add(reportId);
+      return next;
+    });
+  };
+
+  const clearBulkSelection = () => {
+    setSelectedReportIds(new Set());
+    setBulkNote('');
+  };
+
+  const handleBulkApproveSelected = () => {
+    if (selectedPendingIds.length === 0) return;
+    const note = bulkNote.trim() || undefined;
+    if (onBulkApproveReports) {
+      onBulkApproveReports(selectedPendingIds, note);
+    } else {
+      for (const id of selectedPendingIds) onApproveReport(id, note);
+    }
+    clearBulkSelection();
+  };
+
+  const handleBulkRejectSelected = () => {
+    if (selectedPendingIds.length === 0) return;
+    const note = bulkNote.trim() || undefined;
+    if (onBulkRejectReports) {
+      onBulkRejectReports(selectedPendingIds, note);
+    } else {
+      for (const id of selectedPendingIds) onRejectReport(id, note);
+    }
+    clearBulkSelection();
   };
 
   return (
@@ -1174,13 +1255,97 @@ export default function FieldReportView({
                   className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-teal-700"
                 />
               </div>
+
+              {visiblePendingIds.length > 0 && selectedPendingIds.length === 0 && (
+                <button
+                  type="button"
+                  onClick={toggleSelectAllPending}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-xl hover:bg-teal-100 transition-colors whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
+                  <span>Pilih Semua Menunggu ({visiblePendingIds.length})</span>
+                </button>
+              )}
             </div>
+
+            {/* Bulk Approval Action Bar (exclusive to menu Lapor) */}
+            {selectedPendingIds.length > 0 && (
+              <div className="px-5 py-3 bg-teal-50/90 border-b border-teal-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-lg bg-teal-700 text-white font-mono tabular-nums text-xs font-bold">
+                    {selectedPendingIds.length}
+                  </span>
+                  <span className="text-xs font-semibold text-teal-950">
+                    laporan menunggu dipilih
+                    {visiblePendingIds.length > selectedPendingIds.length && (
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllPending}
+                        className="ml-2 underline text-teal-800 hover:text-teal-950 font-medium"
+                      >
+                        Pilih semua ({visiblePendingIds.length})
+                      </button>
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[260px]">
+                  <input
+                    type="text"
+                    value={bulkNote}
+                    onChange={(e) => setBulkNote(e.target.value)}
+                    placeholder="Catatan validasi massal (opsional)..."
+                    className="h-8 px-3 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:border-teal-700 min-w-[200px] flex-1 max-w-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBulkApproveSelected}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Setujui Terpilih ({selectedPendingIds.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkRejectSelected}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>Tolak Terpilih ({selectedPendingIds.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearBulkSelection}
+                    className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Batal</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Table */}
             <div className="sheet-scroll overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[1020px]">
+              <table className="w-full text-left border-collapse min-w-[1060px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                    <th className="px-3 py-2.5 text-center w-10">
+                      <input
+                        ref={selectAllRef}
+                        type="checkbox"
+                        checked={allPendingSelected}
+                        disabled={visiblePendingIds.length === 0}
+                        onChange={toggleSelectAllPending}
+                        aria-label="Pilih semua laporan menunggu"
+                        title={
+                          visiblePendingIds.length > 0
+                            ? `Pilih semua (${visiblePendingIds.length}) laporan menunggu`
+                            : 'Tidak ada laporan menunggu'
+                        }
+                        className="w-4 h-4 rounded border-slate-300 text-teal-700 accent-teal-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      />
+                    </th>
                     <th className="px-3.5 py-2.5 text-center w-10">No</th>
                     <th className="px-3.5 py-2.5 whitespace-nowrap">Tanggal</th>
                     <th className="px-4 py-2.5 min-w-[190px]">Pegawai &amp; Tempat Tugas</th>
@@ -1192,8 +1357,36 @@ export default function FieldReportView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {scopedReports.map((rep, idx) => (
-                    <tr key={rep.id} className="hover:bg-slate-50/70 align-top">
+                  {scopedReports.map((rep, idx) => {
+                    const isPending = rep.status === 'pending';
+                    const isChecked = isPending && selectedReportIds.has(rep.id);
+                    return (
+                    <tr
+                      key={rep.id}
+                      className={`align-top transition-colors ${
+                        isChecked
+                          ? 'bg-teal-50/50 hover:bg-teal-50/70'
+                          : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <td className="px-3 py-3 text-center">
+                        {isPending ? (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectOnePending(rep.id)}
+                            aria-label={`Pilih laporan ${rep.employeeName}`}
+                            className="w-4 h-4 mt-0.5 rounded border-slate-300 text-teal-700 accent-teal-700 cursor-pointer"
+                          />
+                        ) : (
+                          <span
+                            className="inline-block w-4 h-4 mt-0.5 text-slate-300"
+                            title="Sudah divalidasi"
+                          >
+                            —
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3.5 py-3 text-center font-mono tabular-nums text-slate-400">
                         {idx + 1}
                       </td>
@@ -1427,12 +1620,13 @@ export default function FieldReportView({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
 
                   {scopedReports.length === 0 && (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={9}
                         className="px-5 py-12 text-center text-slate-500"
                       >
                         Belum ada laporan pegawai ({scopeAllMonths ? 'semua periode' : `${monthName} ${year}`}) pada filter yang dipilih.
@@ -1872,7 +2066,7 @@ export default function FieldReportView({
                   className="hidden"
                 />
 
-                {/* Camera Action Buttons (No gallery picker) */}
+                {/* Camera Action Button (Live camera only, no gallery picker) */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1882,16 +2076,6 @@ export default function FieldReportView({
                   >
                     <Camera className="w-4 h-4 text-teal-300" />
                     <span>Buka Kamera Langsung</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => nativeCameraInputRef.current?.click()}
-                    disabled={processingPhoto}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl transition-colors active:scale-[0.98]"
-                  >
-                    <Camera className="w-4 h-4 text-teal-700" />
-                    <span>Kamera HP</span>
                   </button>
                 </div>
 

@@ -2323,6 +2323,170 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
     [activeAdmin, canValidateFieldReports, fieldReports, flushGasPush, showToast]
   );
 
+  // Admin / PIC Bulk Approves Multiple Field Reports atomically (exclusive to menu Lapor)
+  const handleBulkApproveFieldReports = React.useCallback(
+    (reportIds: string[], note?: string) => {
+      if (!activeAdmin || !canValidateFieldReports || reportIds.length === 0) {
+        return;
+      }
+      const idSet = new Set(reportIds);
+      const targets = fieldReports.filter(
+        (r) => idSet.has(r.id) && r.status === 'pending'
+      );
+      if (targets.length === 0) return;
+
+      const nextRawStore: ScheduleStore = { ...rawSchedulesRef.current };
+      const nextEffStore: ScheduleStore = { ...effectiveSchedules };
+      const touchedMonthKeys = new Set<string>();
+      const approvedMeta = new Map<string, string>();
+      const nowIso = new Date().toISOString();
+      const trimmedNote = note?.trim() || undefined;
+
+      let skippedInvalid = 0;
+      for (const target of targets) {
+        const parts = (target.activityDate || '').split('-').map(Number);
+        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+          skippedInvalid++;
+          continue;
+        }
+        const [y, m, d] = parts;
+        const targetMonthKey = getMonthKey(y, m);
+        touchedMonthKeys.add(targetMonthKey);
+
+        const baseRawMonth =
+          nextRawStore[targetMonthKey] ||
+          generateMonthScheduleForEmployees(employees, y, m, holidays);
+        const baseEffMonth =
+          nextEffStore[targetMonthKey] ||
+          generateMonthScheduleForEmployees(employees, y, m, holidays);
+
+        const previousShiftCode =
+          target.previousShiftCode ??
+          (baseEffMonth[target.employeeId]?.[d] ||
+            baseRawMonth[target.employeeId]?.[d] ||
+            '');
+
+        nextRawStore[targetMonthKey] = {
+          ...baseRawMonth,
+          [target.employeeId]: {
+            ...(baseRawMonth[target.employeeId] || {}),
+            [d]: target.reportType,
+          },
+        };
+        nextEffStore[targetMonthKey] = {
+          ...baseEffMonth,
+          [target.employeeId]: {
+            ...(baseEffMonth[target.employeeId] || {}),
+            [d]: target.reportType,
+          },
+        };
+        approvedMeta.set(target.id, previousShiftCode);
+      }
+
+      if (approvedMeta.size === 0) {
+        showToast('Tidak ada laporan valid yang dapat disetujui.');
+        return;
+      }
+
+      const nextReports: FieldReport[] = fieldReports.map((r) => {
+        if (!approvedMeta.has(r.id)) return r;
+        return {
+          ...r,
+          status: 'approved',
+          previousShiftCode: approvedMeta.get(r.id),
+          validatedBy: activeAdmin.displayName,
+          validatedRole: activeAdmin.roleTitle,
+          validatedAt: nowIso,
+          validatorNote: trimmedNote,
+        };
+      });
+
+      setSchedules(nextRawStore);
+      setFieldReports(nextReports);
+      setPersistedMonthKeys((prev) =>
+        Array.from(new Set([...prev, ...Array.from(touchedMonthKeys)])).sort()
+      );
+
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        schedules: nextEffStore,
+        currentMonthSchedule: nextEffStore[monthKey] || currentMonthSchedule,
+        fieldReports: nextReports,
+      };
+
+      void flushGasPush().then((res) => {
+        if (!res.ok) {
+          showToast(
+            `${approvedMeta.size} laporan disetujui lokal, tetapi gagal sinkron ke GAS: ${res.error || 'Periksa koneksi.'}`
+          );
+        }
+      });
+
+      showToast(
+        `${approvedMeta.size} laporan berhasil disetujui sekaligus${
+          skippedInvalid > 0 ? ` (${skippedInvalid} dilewati karena tanggal tidak valid)` : ''
+        }. Jadwal & Kalender pegawai otomatis diperbarui.`
+      );
+    },
+    [
+      activeAdmin,
+      canValidateFieldReports,
+      fieldReports,
+      effectiveSchedules,
+      employees,
+      holidays,
+      monthKey,
+      currentMonthSchedule,
+      flushGasPush,
+      showToast,
+    ]
+  );
+
+  // Admin / PIC Bulk Rejects Multiple Field Reports atomically (exclusive to menu Lapor)
+  const handleBulkRejectFieldReports = React.useCallback(
+    (reportIds: string[], note?: string) => {
+      if (!activeAdmin || !canValidateFieldReports || reportIds.length === 0) {
+        return;
+      }
+      const idSet = new Set(reportIds);
+      const pendingCount = fieldReports.filter(
+        (r) => idSet.has(r.id) && r.status === 'pending'
+      ).length;
+      if (pendingCount === 0) return;
+
+      const nowIso = new Date().toISOString();
+      const trimmedNote = note?.trim() || 'Ditolak massal oleh Admin/PIC';
+
+      const nextReports: FieldReport[] = fieldReports.map((r) =>
+        idSet.has(r.id) && r.status === 'pending'
+          ? {
+              ...r,
+              status: 'rejected',
+              validatedBy: activeAdmin.displayName,
+              validatedRole: activeAdmin.roleTitle,
+              validatedAt: nowIso,
+              validatorNote: trimmedNote,
+            }
+          : r
+      );
+
+      setFieldReports(nextReports);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        fieldReports: nextReports,
+      };
+      void flushGasPush().then((res) => {
+        if (!res.ok) {
+          showToast(
+            `${pendingCount} laporan ditolak lokal, tetapi gagal sinkron ke GAS: ${res.error || 'Periksa koneksi.'}`
+          );
+        }
+      });
+      showToast(`${pendingCount} laporan berhasil ditolak sekaligus.`);
+    },
+    [activeAdmin, canValidateFieldReports, fieldReports, flushGasPush, showToast]
+  );
+
   // Admin / PIC Revokes Approved Field Report -> Restores previous schedule code
   const handleRevokeFieldReportApproval = React.useCallback(
     (reportId: string) => {
@@ -3235,6 +3399,8 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onSubmitReport={handleSubmitFieldReport}
                   onApproveReport={handleApproveFieldReport}
                   onRejectReport={handleRejectFieldReport}
+                  onBulkApproveReports={handleBulkApproveFieldReports}
+                  onBulkRejectReports={handleBulkRejectFieldReports}
                   onRevokeApproval={handleRevokeFieldReportApproval}
                   onChangePeriod={(y, m) =>
                     handlePatchFilters({ year: y, month: m })
