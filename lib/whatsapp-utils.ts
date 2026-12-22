@@ -172,6 +172,91 @@ export function buildLeaveRequestWhatsAppText(
 }
 
 /**
+ * Builds a formal Indonesian WhatsApp notification message sent directly to the
+ * employee once their leave request has been approved by a PIC / Pimpinan,
+ * instructing them to continue submitting the leave in WEHOPE / Kepegawaian.
+ */
+export function buildLeaveApprovalWhatsAppText(
+  req: LeaveRequest,
+  validator: { unit?: string; validatorName: string; validatorRole?: string },
+  appUrl?: string
+): string {
+  const leaveLabel =
+    req.leaveCode === 'IZIN' ? 'IZIN — Izin Resmi' : 'CT — Cuti Tahunan';
+
+  const dateRange =
+    req.startDate === req.endDate
+      ? formatIsoDateId(req.startDate)
+      : `${formatIsoDateId(req.startDate)} s.d. ${formatIsoDateId(req.endDate)}`;
+
+  const dateList =
+    req.dates && req.dates.length > 0
+      ? req.dates
+          .map((d) => `${d.day} ${INDONESIAN_MONTHS[d.month - 1]} ${d.year}`)
+          .join(', ')
+      : dateRange;
+
+  const unitLabel = validator.unit || req.validasiUnitKerja || '';
+  const unitAndFacility = unitLabel
+    ? `${unitLabel} — ${req.tempatTugas}`
+    : req.tempatTugas;
+  const validatorRole =
+    validator.validatorRole?.trim() ||
+    (unitLabel ? `PIC Validasi ${unitLabel}` : 'PIC / Pimpinan');
+
+  const lines = [
+    '*PEMBERITAHUAN PERSETUJUAN CUTI — SIJAGA*',
+    'PKM Kepulauan Seribu Selatan',
+    '',
+    `Yth. Bapak/Ibu *${req.employeeName}*,`,
+    `NIP / ID : ${req.employeeNip || '-'}`,
+    '',
+    'Dengan hormat,',
+    `Terima kasih telah menggunakan Aplikasi Permohonan Cuti SIJAGA. Bersama ini kami sampaikan bahwa permohonan cuti/izin Anda telah *DISETUJUI* oleh *${validator.validatorName}* (${validatorRole}) dengan rincian sebagai berikut:`,
+    '',
+    `• *Unit Kerja / Tugas* : ${unitAndFacility}`,
+    `• *Jenis Permohonan* : ${leaveLabel}`,
+    `• *Periode Cuti* : ${dateRange} (${req.totalDays} hari kerja)`,
+    `• *Rincian Tanggal* : ${dateList}`,
+  ];
+
+  if (req.replacementEmployeeName?.trim()) {
+    const repLabel = req.replacementJabatan?.trim()
+      ? `${req.replacementEmployeeName.trim()} (${req.replacementJabatan.trim()})`
+      : req.replacementEmployeeName.trim();
+    lines.push(`• *Pengganti Selama Cuti* : ${repLabel}`);
+  }
+
+  if (req.validatorNote?.trim()) {
+    lines.push(`• *Catatan Validator* : ${req.validatorNote.trim()}`);
+  }
+
+  lines.push(
+    '',
+    'Sehubungan dengan persetujuan tersebut, kami mohon kepada Bapak/Ibu untuk segera *melanjutkan penginputan permohonan cuti ke dalam sistem WEHOPE / Kepegawaian* sesuai ketentuan administrasi yang berlaku.',
+    '',
+    'Jadwal kerja dan Kalender Cuti pada aplikasi SIJAGA telah diperbarui secara otomatis.'
+  );
+
+  const resolvedLink = (appUrl || '').trim();
+  if (resolvedLink) {
+    lines.push('', '*Link Aplikasi SIJAGA* :', resolvedLink);
+  }
+
+  lines.push(
+    '',
+    'Atas perhatian dan kerja samanya, kami ucapkan terima kasih.',
+    '',
+    'Hormat kami,',
+    `*${validator.validatorName}*`,
+    validatorRole,
+    'PKM Kepulauan Seribu Selatan'
+  );
+
+  return lines.join('\n');
+}
+
+/**
  * Builds a wa.me URL targeting the unit PIC's WhatsApp number (or opens WhatsApp
  * contact picker with the pre-filled text if no PIC number is configured yet).
  */

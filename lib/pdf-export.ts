@@ -32,6 +32,7 @@ export type PdfReportType =
   | 'leave-monthly-takers'
   | 'leave-recap'
   | 'field-report-recap'
+  | 'ceremony-report-recap'
   | 'monthly-report'
   | 'annual-report';
 export type PdfPaperSize = 'a4' | 'f4';
@@ -93,6 +94,77 @@ function createPdfDoc(paperSize: PdfPaperSize): jsPDF {
   });
 }
 
+const LOGO_JAYA_RAYA_URL = '/assets/aistudio/logo_jaya_raya_39f2d81c.png';
+const LOGO_KESEHATAN_URL = '/assets/aistudio/logo_kesehatan_21921a03.png';
+
+interface CachedPdfLogo {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+interface InstitutionalLogoCache {
+  jayaRaya: CachedPdfLogo | null;
+  kesehatan: CachedPdfLogo | null;
+}
+
+let cachedLogos: InstitutionalLogoCache | null = null;
+let loadingLogosPromise: Promise<InstitutionalLogoCache> | null = null;
+
+function loadImageAsCanvasPng(src: string): Promise<CachedPdfLogo | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 200;
+        const h = img.naturalHeight || img.height || 200;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: w,
+          height: h,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+export function areInstitutionalLogosLoaded(): boolean {
+  return Boolean(cachedLogos && (cachedLogos.jayaRaya || cachedLogos.kesehatan));
+}
+
+export async function preloadInstitutionalLogos(): Promise<InstitutionalLogoCache> {
+  if (cachedLogos && cachedLogos.jayaRaya && cachedLogos.kesehatan) {
+    return cachedLogos;
+  }
+  if (!loadingLogosPromise) {
+    loadingLogosPromise = Promise.all([
+      loadImageAsCanvasPng(LOGO_JAYA_RAYA_URL),
+      loadImageAsCanvasPng(LOGO_KESEHATAN_URL),
+    ]).then(([jayaRaya, kesehatan]) => {
+      cachedLogos = { jayaRaya, kesehatan };
+      loadingLogosPromise = null;
+      return cachedLogos;
+    });
+  }
+  return loadingLogosPromise;
+}
+
 function drawInstitutionalHeader(
   doc: jsPDF,
   title: string,
@@ -102,46 +174,150 @@ function drawInstitutionalHeader(
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 10;
 
+  // Institutional Kop Surat Logos (Left: DKI Jakarta Jaya Raya, Right: Kesehatan / Puskesmas)
+  const logoMaxH = 14.5;
+  if (cachedLogos?.jayaRaya) {
+    try {
+      const { dataUrl, width, height } = cachedLogos.jayaRaya;
+      const ratio = width && height ? width / height : 0.88;
+      const drawW = logoMaxH * ratio;
+      doc.addImage(dataUrl, 'PNG', marginX + 2, 6.0, drawW, logoMaxH, undefined, 'FAST');
+    } catch {
+      // Skip if image cannot be embedded
+    }
+  }
+  if (cachedLogos?.kesehatan) {
+    try {
+      const { dataUrl, width, height } = cachedLogos.kesehatan;
+      const ratio = width && height ? width / height : 0.91;
+      const drawW = logoMaxH * ratio;
+      doc.addImage(
+        dataUrl,
+        'PNG',
+        pageWidth - marginX - 2 - drawW,
+        6.0,
+        drawW,
+        logoMaxH,
+        undefined,
+        'FAST'
+      );
+    } catch {
+      // Skip if image cannot be embedded
+    }
+  }
+
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(9.2);
   doc.text(
     'PEMERINTAH PROVINSI DAERAH KHUSUS IBUKOTA JAKARTA',
     pageWidth / 2,
-    11,
+    10.6,
     { align: 'center' }
   );
 
-  doc.setFontSize(11);
+  doc.setFontSize(11.2);
   doc.text(
     'DINAS KESEHATAN — PUSKESMAS KEPULAUAN SERIBU SELATAN',
     pageWidth / 2,
-    15.8,
+    15.6,
+    { align: 'center' }
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    'SIJAGA — Sistem Informasi Jam Kerja dan Cuti Pegawai',
+    pageWidth / 2,
+    19.3,
     { align: 'center' }
   );
 
   // Double hairline institutional border
   doc.setDrawColor(15, 118, 110);
   doc.setLineWidth(0.6);
-  doc.line(marginX, 18.2, pageWidth - marginX, 18.2);
+  doc.line(marginX, 21.8, pageWidth - marginX, 21.8);
   doc.setLineWidth(0.2);
-  doc.line(marginX, 19.1, pageWidth - marginX, 19.1);
+  doc.line(marginX, 22.7, pageWidth - marginX, 22.7);
 
   // Report Title
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(title, pageWidth / 2, 24.2, { align: 'center' });
+  doc.text(title, pageWidth / 2, 27.6, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
-  doc.text(subtitle, pageWidth / 2, 28.4, { align: 'center' });
+  doc.text(subtitle, pageWidth / 2, 31.8, { align: 'center' });
 
   doc.setFontSize(7.5);
-  doc.text(filterSummary, marginX, 33);
+  doc.text(filterSummary, marginX, 36.2);
 
-  return 35.5;
+  return 38.8;
+}
+
+function drawPhotoThumbnailInCell(
+  doc: jsPDF,
+  data: CellHookData,
+  photoDataUrl: string | undefined,
+  photoDriveUrl?: string
+): void {
+  const { x, y, width, height } = data.cell;
+  if (!photoDataUrl || !photoDataUrl.startsWith('data:image/')) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    if (photoDriveUrl) {
+      doc.setTextColor(3, 105, 161);
+      doc.text('Lihat Drive', x + width / 2, y + height / 2 + 1, {
+        align: 'center',
+      });
+      try {
+        doc.link(x, y, width, height, { url: photoDriveUrl });
+      } catch {
+        // Ignore link error
+      }
+    } else {
+      doc.setTextColor(148, 163, 184);
+      doc.text('-', x + width / 2, y + height / 2 + 1, { align: 'center' });
+    }
+    return;
+  }
+
+  try {
+    const pad = 1.4;
+    const maxW = Math.max(4, width - pad * 2);
+    const maxH = Math.max(4, height - pad * 2);
+    const props = doc.getImageProperties(photoDataUrl);
+    const ratio =
+      props.width && props.height ? props.width / props.height : 1.33;
+    let drawW = maxW;
+    let drawH = drawW / ratio;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = drawH * ratio;
+    }
+    const drawX = x + (width - drawW) / 2;
+    const drawY = y + (height - drawH) / 2;
+    const fmt = photoDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    doc.addImage(photoDataUrl, fmt, drawX, drawY, drawW, drawH, undefined, 'FAST');
+
+    if (photoDriveUrl) {
+      try {
+        doc.link(drawX, drawY, drawW, drawH, { url: photoDriveUrl });
+      } catch {
+        // Ignore link error
+      }
+    }
+  } catch {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Foto ada', x + width / 2, y + height / 2 + 1, {
+      align: 'center',
+    });
+  }
 }
 
 function drawLegendAndSignature(
@@ -700,6 +876,204 @@ export function generateSchedulePdf(
     return deliverPdfDocument(doc, filename, deliveryMode);
   }
 
+  // Dedicated Monthly Ceremony Recap PDF (Laporan Rekap Upacara dengan Foto)
+  if (options.reportType === 'ceremony-report-recap') {
+    const allReports = leaveExtra?.fieldReports || [];
+    const monthPrefixNoDash = `${year}-${String(month).padStart(2, '0')}`;
+    const ceremonyReports = allReports
+      .filter(
+        (r) =>
+          r.reportType === 'UPACARA' &&
+          (r.activityDate || '').startsWith(monthPrefixNoDash)
+      )
+      .sort((a, b) =>
+        (a.activityDate || '').localeCompare(b.activityDate || '')
+      );
+
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let rejectedCount = 0;
+    let withPhotoCount = 0;
+    for (const r of ceremonyReports) {
+      if (r.status === 'approved') approvedCount++;
+      else if (r.status === 'rejected') rejectedCount++;
+      else pendingCount++;
+      if (r.photoDataUrl || r.photoDriveUrl) withPhotoCount++;
+    }
+
+    const summaryLine = [
+      `Periode: ${monthName} ${year}`,
+      `Total Upacara: ${ceremonyReports.length} Laporan`,
+      `Disetujui: ${approvedCount}`,
+      `Menunggu: ${pendingCount}`,
+      `Ditolak: ${rejectedCount}`,
+      `Foto Terlampir: ${withPhotoCount}`,
+    ].join('   |   ');
+
+    const startY = drawInstitutionalHeader(
+      doc,
+      `LAPORAN REKAPITULASI UPACARA — ${monthName.toUpperCase()} ${year}`,
+      'Daftar Pegawai Peserta Upacara / Apel Resmi Disertai Foto Bukti & Validasi GPS',
+      summaryLine
+    );
+
+    const headRow = [
+      'No',
+      'Tanggal',
+      'Nama Pegawai & NIP',
+      'Tempat Tugas',
+      'Nama Kegiatan & Tempat',
+      'Wilayah GPS & Koordinat',
+      'Kode QR',
+      'Foto',
+      'Status & Validator',
+    ];
+
+    const bodyRows =
+      ceremonyReports.length > 0
+        ? ceremonyReports.map((rep, idx) => {
+            const wilayahParts = [
+              rep.gpsKelurahan ? `Kel. ${rep.gpsKelurahan}` : '',
+              rep.gpsKecamatan ? `Kec. ${rep.gpsKecamatan}` : '',
+            ].filter(Boolean);
+            const wilayahText =
+              wilayahParts.length > 0
+                ? wilayahParts.join(', ')
+                : rep.gpsAddress || '';
+            const coordText =
+              rep.latitude != null && rep.longitude != null
+                ? `${rep.latitude.toFixed(5)}, ${rep.longitude.toFixed(5)}`
+                : 'GPS tidak tercatat';
+            const gpsCell = wilayahText
+              ? `${wilayahText}\n${coordText}`
+              : coordText;
+
+            const statusLabel =
+              rep.status === 'approved'
+                ? 'Disetujui'
+                : rep.status === 'rejected'
+                  ? 'Ditolak'
+                  : 'Menunggu';
+            const statusCell = rep.validatedBy
+              ? `${statusLabel}\n(${rep.validatedBy})`
+              : statusLabel;
+
+            return [
+              String(idx + 1),
+              formatIsoDateShortId(rep.activityDate),
+              `${rep.employeeName}\nNIP. ${rep.employeeNip || '-'}`,
+              getShortFacilityName(rep.tempatTugas),
+              `${rep.activityName}\nLokasi: ${rep.activityLocation}`,
+              gpsCell,
+              rep.verificationCode || '-',
+              '',
+              statusCell,
+            ];
+          })
+        : [
+            [
+              '-',
+              '-',
+              `Tidak ada laporan upacara pada bulan ${monthName} ${year}.`,
+              '-',
+              '-',
+              '-',
+              '-',
+              '-',
+              '-',
+            ],
+          ];
+
+    autoTable(doc, {
+      startY,
+      head: [headRow],
+      body: bodyRows,
+      margin: { left: 10, right: 10, bottom: 12 },
+      theme: 'grid',
+      showHead: 'everyPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: 6.8,
+        cellPadding: 1.6,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 20, halign: 'center' },
+        2: { cellWidth: 44 },
+        3: { cellWidth: 28 },
+        4: { halign: 'left' },
+        5: { cellWidth: 40 },
+        6: { cellWidth: 22, halign: 'center' },
+        7: { cellWidth: 28, halign: 'center' },
+        8: { cellWidth: 26, halign: 'center' },
+      },
+      didParseCell: (data: CellHookData) => {
+        if (data.section === 'body' && ceremonyReports.length > 0) {
+          const rep = ceremonyReports[data.row.index];
+          if (rep && (rep.photoDataUrl || rep.photoDriveUrl)) {
+            data.cell.styles.minCellHeight = 22;
+          }
+          if (data.column.index === 8) {
+            const val = String(data.cell.raw || '');
+            if (val.startsWith('Disetujui')) {
+              data.cell.styles.fillColor = [240, 253, 250];
+              data.cell.styles.textColor = [15, 118, 110];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Ditolak')) {
+              data.cell.styles.fillColor = [254, 226, 226];
+              data.cell.styles.textColor = [185, 28, 28];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Menunggu')) {
+              data.cell.styles.fillColor = [254, 243, 199];
+              data.cell.styles.textColor = [146, 64, 14];
+              data.cell.styles.fontStyle = 'bold';
+            }
+          }
+        }
+      },
+      didDrawCell: (data: CellHookData) => {
+        if (
+          data.section === 'body' &&
+          data.column.index === 7 &&
+          ceremonyReports.length > 0
+        ) {
+          const rep = ceremonyReports[data.row.index];
+          if (rep) {
+            drawPhotoThumbnailInCell(
+              doc,
+              data,
+              rep.photoDataUrl,
+              rep.photoDriveUrl
+            );
+          }
+        }
+      },
+    });
+
+    const finalY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+        ?.finalY || startY + 25;
+
+    drawLegendAndSignature(doc, finalY, [], monthHolidays, {
+      ...options,
+      includeLegend: false,
+    });
+    addPageFooters(doc);
+
+    const filename = `LAPORAN_REKAP_UPACARA_${monthName.toUpperCase()}_${year}.pdf`;
+    return deliverPdfDocument(doc, filename, deliveryMode);
+  }
+
   // Dedicated Monthly Field Report Recap PDF (Rekapitulasi & Validasi Lapor per Bulan)
   if (options.reportType === 'field-report-recap') {
     const allReports = leaveExtra?.fieldReports || [];
@@ -739,7 +1113,7 @@ export function generateSchedulePdf(
     const startY = drawInstitutionalHeader(
       doc,
       `REKAPITULASI & VALIDASI LAPOR PEGAWAI — ${monthName.toUpperCase()} ${year}`,
-      'Laporan Dinas Luar (DLAW, DLAK, DLP), Sakit, dan Upacara Disertai Validasi GPS & QR Foto',
+      'Laporan Dinas Luar (DLAW, DLAK, DLP), Sakit, dan Upacara Disertai Validasi GPS, Foto & QR',
       summaryLine
     );
 
@@ -752,6 +1126,7 @@ export function generateSchedulePdf(
       'Nama Kegiatan & Tempat',
       'Wilayah GPS & Koordinat',
       'Kode QR',
+      'Foto',
       'Status & Validator',
     ];
 
@@ -793,6 +1168,7 @@ export function generateSchedulePdf(
               `${rep.activityName}\nLokasi: ${rep.activityLocation}`,
               gpsCell,
               rep.verificationCode || '-',
+              '',
               statusCell,
             ];
           })
@@ -801,6 +1177,7 @@ export function generateSchedulePdf(
               '-',
               '-',
               `Tidak ada laporan pegawai pada bulan ${monthName} ${year}.`,
+              '-',
               '-',
               '-',
               '-',
@@ -819,8 +1196,8 @@ export function generateSchedulePdf(
       showHead: 'everyPage',
       styles: {
         font: 'helvetica',
-        fontSize: 6.8,
-        cellPadding: 1.6,
+        fontSize: 6.5,
+        cellPadding: 1.5,
         textColor: [30, 41, 59],
         lineColor: [203, 213, 225],
         lineWidth: 0.15,
@@ -833,31 +1210,55 @@ export function generateSchedulePdf(
         halign: 'center',
       },
       columnStyles: {
-        0: { cellWidth: 8, halign: 'center' },
-        1: { cellWidth: 20, halign: 'center' },
-        2: { cellWidth: 42 },
-        3: { cellWidth: 28 },
-        4: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        0: { cellWidth: 7, halign: 'center' },
+        1: { cellWidth: 18, halign: 'center' },
+        2: { cellWidth: 37 },
+        3: { cellWidth: 23 },
+        4: { cellWidth: 21, halign: 'center', fontStyle: 'bold' },
         5: { halign: 'left' },
-        6: { cellWidth: 42 },
-        7: { cellWidth: 22, halign: 'center' },
-        8: { cellWidth: 28, halign: 'center' },
+        6: { cellWidth: 36 },
+        7: { cellWidth: 19, halign: 'center' },
+        8: { cellWidth: 22, halign: 'center' },
+        9: { cellWidth: 24, halign: 'center' },
       },
       didParseCell: (data: CellHookData) => {
-        if (data.section === 'body' && data.column.index === 8) {
-          const val = String(data.cell.raw || '');
-          if (val.startsWith('Disetujui')) {
-            data.cell.styles.fillColor = [240, 253, 250];
-            data.cell.styles.textColor = [15, 118, 110];
-            data.cell.styles.fontStyle = 'bold';
-          } else if (val.startsWith('Ditolak')) {
-            data.cell.styles.fillColor = [254, 226, 226];
-            data.cell.styles.textColor = [185, 28, 28];
-            data.cell.styles.fontStyle = 'bold';
-          } else if (val.startsWith('Menunggu')) {
-            data.cell.styles.fillColor = [254, 243, 199];
-            data.cell.styles.textColor = [146, 64, 14];
-            data.cell.styles.fontStyle = 'bold';
+        if (data.section === 'body' && monthReports.length > 0) {
+          const rep = monthReports[data.row.index];
+          if (rep && (rep.photoDataUrl || rep.photoDriveUrl)) {
+            data.cell.styles.minCellHeight = 17;
+          }
+          if (data.column.index === 9) {
+            const val = String(data.cell.raw || '');
+            if (val.startsWith('Disetujui')) {
+              data.cell.styles.fillColor = [240, 253, 250];
+              data.cell.styles.textColor = [15, 118, 110];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Ditolak')) {
+              data.cell.styles.fillColor = [254, 226, 226];
+              data.cell.styles.textColor = [185, 28, 28];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Menunggu')) {
+              data.cell.styles.fillColor = [254, 243, 199];
+              data.cell.styles.textColor = [146, 64, 14];
+              data.cell.styles.fontStyle = 'bold';
+            }
+          }
+        }
+      },
+      didDrawCell: (data: CellHookData) => {
+        if (
+          data.section === 'body' &&
+          data.column.index === 8 &&
+          monthReports.length > 0
+        ) {
+          const rep = monthReports[data.row.index];
+          if (rep) {
+            drawPhotoThumbnailInCell(
+              doc,
+              data,
+              rep.photoDataUrl,
+              rep.photoDriveUrl
+            );
           }
         }
       },

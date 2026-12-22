@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { Download, ExternalLink, FileText, Printer, X } from 'lucide-react';
 import {
   Employee,
@@ -22,11 +23,13 @@ import {
 } from '@/lib/schedule-defaults';
 import { computeEmployeeLeaveSummaries } from '@/lib/leave-utils';
 import {
+  areInstitutionalLogosLoaded,
   generateSchedulePdf,
   PdfDeliveryMode,
   PdfExportOptions,
   PdfPaperSize,
   PdfReportType,
+  preloadInstitutionalLogos,
 } from '@/lib/pdf-export';
 
 interface PdfExportModalProps {
@@ -65,7 +68,9 @@ export default function PdfExportModal({
   onGenerated,
 }: PdfExportModalProps) {
   const safeDefaultReportType: PdfReportType =
-    !canPrintFieldReportRecap && defaultReportType === 'field-report-recap'
+    !canPrintFieldReportRecap &&
+    (defaultReportType === 'field-report-recap' ||
+      defaultReportType === 'ceremony-report-recap')
       ? 'schedule'
       : defaultReportType;
 
@@ -108,6 +113,12 @@ export default function PdfExportModal({
     '197305291995031001'
   );
   const [generating, setGenerating] = React.useState(false);
+
+  // Eagerly preload institutional Jakarta & Kesehatan logos when dialog opens
+  React.useEffect(() => {
+    if (!open) return;
+    void preloadInstitutionalLogos();
+  }, [open]);
 
   const effectiveMonthSchedule = React.useMemo<MonthSchedule>(() => {
     if (selectedYear === filters.year && selectedMonth === filters.month) {
@@ -174,45 +185,71 @@ export default function PdfExportModal({
       .length;
   }, [reportType, fieldReports, selectedYear, selectedMonth]);
 
+  const monthlyCeremonyReportsCount = React.useMemo(() => {
+    if (reportType !== 'ceremony-report-recap') return 0;
+    const prefix = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+    return fieldReports.filter(
+      (r) =>
+        r.reportType === 'UPACARA' &&
+        (r.activityDate || '').startsWith(prefix)
+    ).length;
+  }, [reportType, fieldReports, selectedYear, selectedMonth]);
+
   if (!open) return null;
+
+  const executeGenerate = (deliveryMode: PdfDeliveryMode) => {
+    const options: PdfExportOptions = {
+      reportType,
+      paperSize,
+      deliveryMode,
+      includeLegend,
+      includeSignature,
+      cityAndDate,
+      leftSignerRole,
+      leftSignerName,
+      leftSignerNip,
+      rightSignerRole,
+      rightSignerName,
+      rightSignerNip,
+    };
+    const filename = generateSchedulePdf(
+      employees,
+      effectiveMonthSchedule,
+      shiftCodes,
+      holidays,
+      effectiveFilters,
+      options,
+      {
+        schedules,
+        leaveQuotas,
+        leaveSettings,
+        leaveRequests,
+        fieldReports,
+      }
+    );
+    onGenerated(filename, deliveryMode);
+    onClose();
+  };
 
   const runPdfExport = (deliveryMode: PdfDeliveryMode) => {
     setGenerating(true);
-    try {
-      const options: PdfExportOptions = {
-        reportType,
-        paperSize,
-        deliveryMode,
-        includeLegend,
-        includeSignature,
-        cityAndDate,
-        leftSignerRole,
-        leftSignerName,
-        leftSignerNip,
-        rightSignerRole,
-        rightSignerName,
-        rightSignerNip,
-      };
-      const filename = generateSchedulePdf(
-        employees,
-        effectiveMonthSchedule,
-        shiftCodes,
-        holidays,
-        effectiveFilters,
-        options,
-        {
-          schedules,
-          leaveQuotas,
-          leaveSettings,
-          leaveRequests,
-          fieldReports,
-        }
-      );
-      onGenerated(filename, deliveryMode);
-      onClose();
-    } finally {
-      setGenerating(false);
+    if (areInstitutionalLogosLoaded()) {
+      try {
+        executeGenerate(deliveryMode);
+      } finally {
+        setGenerating(false);
+      }
+      return;
     }
+    void preloadInstitutionalLogos()
+      .catch(() => {})
+      .finally(() => {
+        try {
+          executeGenerate(deliveryMode);
+        } finally {
+          setGenerating(false);
+        }
+      });
   };
 
   const handleSubmitNewTab = (e: React.FormEvent) => {
@@ -222,7 +259,9 @@ export default function PdfExportModal({
 
   const isDisabled =
     generating ||
-    (reportType !== 'field-report-recap' && employees.length === 0);
+    (reportType !== 'field-report-recap' &&
+      reportType !== 'ceremony-report-recap' &&
+      employees.length === 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[1px]">
@@ -270,6 +309,10 @@ export default function PdfExportModal({
               <span className="font-mono tabular-nums text-teal-800 font-semibold">
                 {monthlyFieldReportsCount} laporan pegawai bulan {monthName}
               </span>
+            ) : reportType === 'ceremony-report-recap' ? (
+              <span className="font-mono tabular-nums text-emerald-800 font-semibold">
+                {monthlyCeremonyReportsCount} laporan upacara bulan {monthName} (dengan foto)
+              </span>
             ) : (
               <>
                 <span>
@@ -287,6 +330,36 @@ export default function PdfExportModal({
                 </span>
               </>
             )}
+          </div>
+
+          {/* Institutional PDF Header Logo Preview */}
+          <div className="px-3.5 py-2 bg-teal-50/50 border border-teal-200/70 rounded-xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Image
+                src="/assets/aistudio/logo_jaya_raya_39f2d81c.png"
+                alt="Logo DKI Jakarta Jaya Raya"
+                width={24}
+                height={27}
+                referrerPolicy="no-referrer"
+                className="object-contain shrink-0"
+              />
+              <div className="text-[11px] leading-tight text-slate-700">
+                <div className="font-semibold text-teal-950">
+                  Kop Surat PDF Resmi Aktif
+                </div>
+                <div className="text-slate-500">
+                  Menampilkan Logo Jaya Raya &amp; Logo Kesehatan di setiap PDF
+                </div>
+              </div>
+            </div>
+            <Image
+              src="/assets/aistudio/logo_kesehatan_21921a03.png"
+              alt="Logo Kesehatan Puskesmas"
+              width={24}
+              height={26}
+              referrerPolicy="no-referrer"
+              className="object-contain shrink-0"
+            />
           </div>
 
           {/* Report Type & Paper Size */}
@@ -307,9 +380,14 @@ export default function PdfExportModal({
                   Laporan Cuti Bulanan (Khusus Pegawai yang Cuti)
                 </option>
                 {canPrintFieldReportRecap && (
-                  <option value="field-report-recap">
-                    Rekapitulasi &amp; Validasi Lapor (Per Bulan)
-                  </option>
+                  <>
+                    <option value="ceremony-report-recap">
+                      Laporan Rekap Upacara (Dengan Foto)
+                    </option>
+                    <option value="field-report-recap">
+                      Rekapitulasi &amp; Validasi Lapor (Dengan Foto)
+                    </option>
+                  </>
                 )}
                 <option value="leave-recap">
                   Rekap &amp; Kekuatan Cuti (Semua Pegawai)

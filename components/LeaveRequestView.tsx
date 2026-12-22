@@ -46,10 +46,12 @@ import {
   isLeaveCode,
 } from '@/lib/leave-utils';
 import {
+  buildLeaveApprovalWhatsAppText,
   buildLeaveRequestWhatsAppText,
   buildLeaveRequestWhatsAppUrl,
   formatWhatsAppDisplay,
   getSijagaPortalUrl,
+  normalizeWhatsAppNumber,
   resolveLeaveRequestPic,
 } from '@/lib/whatsapp-utils';
 import {
@@ -217,6 +219,16 @@ export default function LeaveRequestView({
   const [lastSubmittedRequest, setLastSubmittedRequest] =
     React.useState<LeaveRequest | null>(null);
   const [copiedWaText, setCopiedWaText] = React.useState(false);
+  const [lastApprovedWa, setLastApprovedWa] = React.useState<{
+    requestId: string;
+    employeeName: string;
+    phoneDisplay: string;
+    waUrl: string;
+    waText: string;
+  } | null>(null);
+  const [copiedApprovedWaId, setCopiedApprovedWaId] = React.useState<
+    string | null
+  >(null);
 
   // Per-request validator note draft
   const [noteDrafts, setNoteDrafts] = React.useState<Record<string, string>>(
@@ -467,6 +479,77 @@ export default function LeaveRequestView({
     } catch {
       setCopiedWaText(false);
     }
+  };
+
+  const handleCopyApprovedWaMessage = async (reqId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedApprovedWaId(reqId);
+      setTimeout(
+        () => setCopiedApprovedWaId((cur) => (cur === reqId ? null : cur)),
+        2000
+      );
+    } catch {
+      setCopiedApprovedWaId(null);
+    }
+  };
+
+  const openWhatsAppLinkSafely = (url: string) => {
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } catch {
+      // Confirmation banner link remains clickable as fallback
+    }
+  };
+
+  const handleApproveAndNotifyWa = (
+    req: LeaveRequest,
+    reqPic: { unit: string; picName: string; waNumber: string },
+    noteDraft: string
+  ) => {
+    onApproveRequest(req.id, noteDraft);
+
+    const normalizedEmpWa = normalizeWhatsAppNumber(req.contactPhone || '');
+    if (!normalizedEmpWa) {
+      setLastApprovedWa(null);
+      return;
+    }
+
+    const validatorName = normalizedAdmin?.displayName || reqPic.picName;
+    const validatorRole =
+      normalizedAdmin?.roleTitle || `PIC Validasi ${reqPic.unit}`;
+    const updatedReq: LeaveRequest = {
+      ...req,
+      status: 'approved',
+      validatorNote: noteDraft.trim() || req.validatorNote,
+      validatedBy: validatorName,
+      validatedRole: validatorRole,
+    };
+    const waText = buildLeaveApprovalWhatsAppText(
+      updatedReq,
+      {
+        unit: reqPic.unit,
+        validatorName,
+        validatorRole,
+      },
+      appValidationUrl
+    );
+    const waUrl = buildLeaveRequestWhatsAppUrl(normalizedEmpWa, waText);
+
+    setLastApprovedWa({
+      requestId: req.id,
+      employeeName: req.employeeName,
+      phoneDisplay: formatWhatsAppDisplay(normalizedEmpWa),
+      waUrl,
+      waText,
+    });
+    openWhatsAppLinkSafely(waUrl);
   };
 
   // Filter leave requests for list / validation queue
@@ -1138,7 +1221,7 @@ export default function LeaveRequestView({
               htmlFor="req-phone"
               className="block font-medium text-slate-700 mb-1"
             >
-              No. HP / WhatsApp (Opsional)
+              No. HP / WhatsApp Pegawai (Notifikasi ACC)
             </label>
             <input
               id="req-phone"
@@ -1149,6 +1232,9 @@ export default function LeaveRequestView({
               placeholder="08xxxxxxxxxx"
               className="w-full h-9 px-3 font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
             />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Diisi agar notifikasi persetujuan cuti &amp; arahan input WEHOPE / Kepegawaian otomatis terkirim ke WA Anda saat divalidasi.
+            </p>
           </div>
         </div>
 
@@ -1364,6 +1450,68 @@ export default function LeaveRequestView({
         </div>
       )}
 
+      {/* Approval WhatsApp Notification Banner */}
+      {isAdmin && lastApprovedWa && (
+        <div
+          role="status"
+          className="px-5 py-3.5 bg-emerald-50 border-b border-emerald-200 text-emerald-950 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2 text-xs font-medium">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                Cuti atas nama <strong>{lastApprovedWa.employeeName}</strong> telah disetujui. WhatsApp pemberitahuan resmi (arahan lanjut input WEHOPE / Kepegawaian) dibuka menuju{' '}
+                <span className="font-mono font-semibold">
+                  {lastApprovedWa.phoneDisplay}
+                </span>
+                .
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastApprovedWa(null)}
+              aria-label="Tutup pemberitahuan WhatsApp"
+              className="p-1 text-emerald-700 hover:text-emerald-950 hover:bg-emerald-100 rounded-md"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={lastApprovedWa.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>Kirim Ulang WA ke {lastApprovedWa.employeeName}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() =>
+                handleCopyApprovedWaMessage(
+                  lastApprovedWa.requestId,
+                  lastApprovedWa.waText
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-900 bg-white border border-emerald-200 rounded-lg hover:bg-emerald-100/60 transition-colors whitespace-nowrap"
+            >
+              {copiedApprovedWaId === lastApprovedWa.requestId ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Pesan Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Pesan Persetujuan</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {filteredRequests.length === 0 ? (
         <div className="py-12 px-6 text-center space-y-3">
           <div className="text-xs text-slate-500">
@@ -1439,6 +1587,31 @@ export default function LeaveRequestView({
               reqPic.waNumber,
               reqWaText
             );
+            const normalizedEmpWa = normalizeWhatsAppNumber(
+              req.contactPhone || ''
+            );
+            const empApprovalWaText =
+              normStatus === 'approved' && normalizedEmpWa
+                ? buildLeaveApprovalWhatsAppText(
+                    req,
+                    {
+                      unit: reqPic.unit,
+                      validatorName: req.validatedBy || reqPic.picName,
+                      validatorRole:
+                        req.validatedRole ||
+                        req.validatorRole ||
+                        `PIC Validasi ${reqPic.unit}`,
+                    },
+                    appValidationUrl
+                  )
+                : '';
+            const empApprovalWaUrl =
+              empApprovalWaText && normalizedEmpWa
+                ? buildLeaveRequestWhatsAppUrl(
+                    normalizedEmpWa,
+                    empApprovalWaText
+                  )
+                : '';
 
             return (
               <div
@@ -1562,6 +1735,20 @@ export default function LeaveRequestView({
                   )}
 
                   <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                    {normStatus === 'approved' && empApprovalWaUrl && (
+                      <a
+                        href={empApprovalWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 border border-emerald-700 rounded-md hover:bg-emerald-700 transition-colors whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>
+                          Kirim WA Persetujuan ke Pegawai (
+                          {formatWhatsAppDisplay(normalizedEmpWa)})
+                        </span>
+                      </a>
+                    )}
                     <a
                       href={reqWaUrl}
                       target="_blank"
@@ -1633,8 +1820,9 @@ export default function LeaveRequestView({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onApproveRequest(
-                                    req.id,
+                                  handleApproveAndNotifyWa(
+                                    req,
+                                    reqPic,
                                     noteDrafts[req.id] || ''
                                   )
                                 }
@@ -1657,6 +1845,21 @@ export default function LeaveRequestView({
                                 <span>Tolak</span>
                               </button>
                             </div>
+                            {normalizedEmpWa ? (
+                              <div className="flex items-center gap-1.5 text-[11px] text-emerald-800">
+                                <MessageCircle className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>
+                                  Otomatis kirim WA persetujuan ke{' '}
+                                  <strong className="font-mono">
+                                    {formatWhatsAppDisplay(normalizedEmpWa)}
+                                  </strong>
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-slate-500">
+                                No. WA pegawai belum diisi pada pengajuan ini.
+                              </div>
+                            )}
                           </div>
                         )}
 

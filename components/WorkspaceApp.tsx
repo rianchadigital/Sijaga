@@ -1797,8 +1797,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
       const periodInfo = firstDate
         ? `${INDONESIAN_MONTHS[firstDate.month - 1]} ${firstDate.year}`
         : '';
+      const hasEmpWa = Boolean((target.contactPhone || '').trim());
       showToast(
-        `Permohonan ${target.employeeName} disetujui. ${reqDates.length} hari otomatis masuk Kalender Cuti (${periodInfo}) & disinkronkan ke semua browser.`
+        `Permohonan ${target.employeeName} disetujui. ${reqDates.length} hari otomatis masuk Kalender Cuti (${periodInfo})${
+          hasEmpWa ? ' & notifikasi WA dibuka ke pegawai.' : ' & disinkronkan ke semua browser.'
+        }`
       );
     },
     [
@@ -2604,7 +2607,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
   const openPdfModal = React.useCallback(
     (type?: PdfReportType) => {
       if (type) {
-        if (type === 'field-report-recap' && !canValidateFieldReports) {
+        if (
+          (type === 'field-report-recap' ||
+            type === 'ceremony-report-recap') &&
+          !canValidateFieldReports
+        ) {
           setPdfReportType('leave-monthly-takers');
         } else {
           setPdfReportType(type);
@@ -3389,6 +3396,11 @@ export default function WorkspaceApp({ initialEmployees }: WorkspaceAppProps) {
                   onOpenPdfFieldReports={
                     canValidateFieldReports
                       ? () => openPdfModal('field-report-recap')
+                      : undefined
+                  }
+                  onOpenPdfCeremonyReports={
+                    canValidateFieldReports
+                      ? () => openPdfModal('ceremony-report-recap')
                       : undefined
                   }
                   currentAdmin={activeAdmin}
